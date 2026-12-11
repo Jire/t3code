@@ -80,7 +80,12 @@ import {
   materializePiT3McpExtension,
   resolvePiLaunchArgs,
 } from "./mcpInjection.ts";
-import { PI_FILE_CHANGE_TOOLS, PI_T3_SERVICE_TIER_COMMAND } from "./mcpExtensionSource.ts";
+import {
+  PI_FILE_CHANGE_TOOLS,
+  PI_T3_COMPACTION_RESERVE_STATUS,
+  PI_T3_PREPARED_COMPACTION_COMMAND,
+  PI_T3_SERVICE_TIER_COMMAND,
+} from "./mcpExtensionSource.ts";
 import { PI_STANDARD_SERVICE_TIER } from "./modelCapabilities.ts";
 
 export const PI_PROVIDER = ProviderDriverKind.make("pi");
@@ -94,7 +99,10 @@ const STREAM_FLUSH_MS = 50;
 const PI_REQUEST_TIMEOUT_MS = 15_000;
 const PI_SUBAGENT_ASYNC_PREFIX = "PI_SUBAGENT_ASYNC_JSON:";
 const decodePiJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
+const encodePiJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const PI_SESSION_TIMEOUT_MS = 60_000;
+// A compaction of a large session takes minutes; one still running after this is stuck.
+const PI_BACKGROUND_COMPACTION_TIMEOUT_MS = 20 * 60_000;
 /** pi refreshes an idle prompt cache only while it runs: first after 270 s, then for up to 30 minutes. */
 const PI_IDLE_CACHE_WARMING_MS = 30 * 60_000;
 const MAX_EXTENSION_STATUSES = 32;
@@ -735,6 +743,9 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       let baselineModel: { provider: string; modelId: string } | null = null;
       let baselineThinking: string | null = null;
       let contextWindow: number | null = null;
+      // Pi compacts above contextWindow - reserve; null while unreported or auto-compaction is off.
+      // Only background compaction reads it, so usage and the context meter stay as before.
+      let compactionReserveTokens: number | null = null;
       const modelContextWindows = new Map<string, number>();
       let discoveredModels: ReadonlyArray<unknown> | null = null;
       let nextPromptId = 0;
@@ -2360,6 +2371,12 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         }
         // A native wake may wait for a turn owner; status belongs to the live session immediately.
         if (event["type"] === "extension_ui_request" && event["method"] === "setStatus") {
+          if (recordString(event, "statusKey") === PI_T3_COMPACTION_RESERVE_STATUS) {
+            const reserve = Number(recordString(event, "statusText") || Number.NaN);
+            compactionReserveTokens =
+              Number.isSafeInteger(reserve) && reserve >= 0 ? reserve : null;
+            return;
+          }
           yield* updateExtensionStatus(event);
           return;
         }
@@ -3121,6 +3138,153 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
       });
 
+      const handPreparedCompaction = Effect.fnUntraced(function* (payload: unknown) {
+        const encoded =
+          payload === undefined ? "" : Buffer.from(yield* encodePiJson(payload)).toString("base64");
+        // Extension commands run at once, even while a turn streams.
+        const result = yield* request({
+          type: "prompt",
+          message: `/${PI_T3_PREPARED_COMPACTION_COMMAND} ${encoded}`.trimEnd(),
+        });
+        const disposition = recordString(result, "disposition");
+        if (disposition !== undefined && disposition !== "handled") {
+          return yield* protocolError(
+            "T3 Code's Pi extension did not take the prepared compaction",
+          );
+        }
+      });
+
+      // Pi's own compaction on a copy of the session, handed to T3's extension in the live Pi,
+      // which uses it the next time Pi compacts. The live session keeps working meanwhile.
+      const prepareCompaction = Effect.fn("PiAdapter.prepareCompaction")(
+        function* (prepareInput: {
+          readonly providerThread: OrchestrationV2ProviderThread;
+          readonly modelSelection: ModelSelection;
+        }) {
+          const sessionFile = prepareInput.providerThread.nativeThreadRef?.nativeId;
+          const state = threadState;
+          if (
+            closed ||
+            sessionFile == null ||
+            state?.providerThread.id !== prepareInput.providerThread.id ||
+            state.providerThread.nativeThreadRef?.nativeId !== sessionFile
+          ) {
+            return yield* protocolError(
+              "Pi is not running this session, so it cannot compact a copy of it",
+            );
+          }
+          const live = yield* request({ type: "get_state" });
+          const liveModel = recordField(live, "model");
+          const provider = recordString(liveModel, "provider");
+          const modelId = recordString(liveModel, "id");
+          const thinkingLevel = recordString(live, "thinkingLevel");
+          if (recordString(live, "sessionFile") !== sessionFile) {
+            return yield* protocolError("Pi moved to another session file");
+          }
+          if (provider === undefined || modelId === undefined) {
+            return yield* protocolError("Pi has no model to compact with");
+          }
+          return yield* Effect.gen(function* () {
+            const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-pi-compaction-" });
+            // Complete lines only: Pi repairs a torn last line by appending to the file it reads.
+            const bytes = yield* fileSystem.readFile(sessionFile);
+            const end = bytes.lastIndexOf(10);
+            const lastLine = new TextDecoder().decode(
+              bytes.subarray(bytes.lastIndexOf(10, end - 1) + 1, Math.max(end, 0)),
+            );
+            const leafId = recordString(Option.getOrUndefined(decodeSessionLine(lastLine)), "id");
+            if (end === -1 || leafId === undefined) {
+              return yield* protocolError("Pi's session has nothing to compact");
+            }
+            const snapshot = path.join(dir, "snapshot.jsonl");
+            yield* fileSystem.writeFile(snapshot, bytes.subarray(0, end + 1));
+            const launch = buildPiRpcLaunch({
+              launchArgs: resolvedLaunchArgs.args,
+              environment: options.environment,
+              mcpSession: undefined,
+              extensionPath: undefined,
+              shortLived: true,
+              disableExtensions: true,
+              disableTools: true,
+            });
+            const copy = yield* makePiRpcConnection({
+              command: options.settings.binaryPath || "pi",
+              args: [...launch.args, "--session-dir", dir, "--fork", snapshot],
+              cwd,
+              env: launch.env,
+            });
+            yield* Stream.fromQueue(copy.events).pipe(
+              Stream.runDrain,
+              Effect.ignore,
+              Effect.forkScoped,
+            );
+            yield* copy.request({ type: "set_model", provider, modelId });
+            if (thinkingLevel !== undefined) {
+              yield* copy.request({ type: "set_thinking_level", level: thinkingLevel });
+            }
+            const result = yield* copy.request(
+              { type: "compact" },
+              PI_BACKGROUND_COMPACTION_TIMEOUT_MS,
+            );
+            const summary = recordString(result, "summary");
+            const firstKeptEntryId = recordString(result, "firstKeptEntryId");
+            const tokensBefore = nonNegativeInteger(result, "tokensBefore");
+            const estimatedTokensAfter = nonNegativeInteger(result, "estimatedTokensAfter");
+            if (
+              summary === undefined ||
+              firstKeptEntryId === undefined ||
+              tokensBefore === undefined ||
+              estimatedTokensAfter === undefined
+            ) {
+              return yield* protocolError("Pi did not compact the copy", result);
+            }
+            yield* handPreparedCompaction({
+              sessionFile,
+              leafId,
+              summary,
+              firstKeptEntryId,
+              tokensBefore,
+              estimatedTokensAfter,
+              details: recordField(result, "details"),
+            });
+            return {
+              nativeThreadId: sessionFile,
+              sourceNativeThreadId: sessionFile,
+              cutPoint: leafId,
+              modelSelection: prepareInput.modelSelection,
+              afterTokenCount: estimatedTokensAfter,
+            } satisfies ProviderAdapter.ProviderAdapterV2PreparedCompaction;
+          }).pipe(
+            Effect.scoped,
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          );
+        },
+        (effect) =>
+          effect.pipe(
+            Effect.mapError((cause) =>
+              Predicate.isTagged(cause, "ProviderAdapterProtocolError")
+                ? cause
+                : new ProviderAdapter.ProviderAdapterProtocolError({
+                    driver: PI_PROVIDER,
+                    detail: "Pi could not compact a copy of the session",
+                    cause,
+                  }),
+            ),
+          ),
+      );
+
+      const discardPreparedCompaction = Effect.fn("PiAdapter.discardPreparedCompaction")(
+        function* (prepared: ProviderAdapter.ProviderAdapterV2PreparedCompaction) {
+          if (
+            closed ||
+            threadState?.providerThread.nativeThreadRef?.nativeId !== prepared.sourceNativeThreadId
+          )
+            return;
+          yield* handPreparedCompaction(undefined);
+        },
+        (effect) => Effect.ignore(effect),
+      );
+
       const readSessionFile = Effect.fnUntraced(function* (file: string) {
         const entries = new Map<string, PiSessionEntry>();
         let leafId: string | null = null;
@@ -3619,6 +3783,23 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             ...turnInput,
             message: { ...turnInput.message, text: "/compact" },
           }),
+        // Pi uses a prepared compaction at its own compaction point, mid-turn or at /compact,
+        // without moving sessions, so turn start has nothing to apply.
+        ...(options.settings.backgroundCompaction
+          ? {
+              prepareCompaction,
+              discardPreparedCompaction,
+              compactionThreshold: (nativeThreadId: string) =>
+                Effect.sync(() =>
+                  threadState?.providerThread.nativeThreadRef?.nativeId !== nativeThreadId ||
+                  contextWindow === null ||
+                  compactionReserveTokens === null ||
+                  contextWindow <= compactionReserveTokens
+                    ? undefined
+                    : contextWindow - compactionReserveTokens,
+                ),
+            }
+          : {}),
         startTurn: Effect.fn("PiAdapter.startTurn")(
           function* (turnInput) {
             if (turnInput.runtimePolicy.interactionMode === "plan")

@@ -7,7 +7,12 @@ import * as NodeVM from "node:vm";
 import { assert, describe, it } from "@effect/vitest";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
 
-import { PI_T3_MCP_EXTENSION_SOURCE, PI_T3_SERVICE_TIER_COMMAND } from "./mcpExtensionSource.ts";
+import {
+  PI_T3_COMPACTION_RESERVE_STATUS,
+  PI_T3_MCP_EXTENSION_SOURCE,
+  PI_T3_PREPARED_COMPACTION_COMMAND,
+  PI_T3_SERVICE_TIER_COMMAND,
+} from "./mcpExtensionSource.ts";
 import { loadMcpBridge } from "./mcpBridge.testkit.ts";
 
 type RequestHook = (
@@ -716,6 +721,130 @@ describe("Pi service tier", () => {
     await hook.setServiceTier("");
     assert.isUndefined(hook({ payload }, { model: sol }));
     assert.isUndefined(hook({ payload }, { model: opus }));
+  });
+});
+
+describe("Pi background compaction", () => {
+  type Handler = (event: unknown, ctx: unknown) => unknown;
+  const load = async (settings?: Record<string, unknown>) => {
+    const handlers = new Map<string, Handler>();
+    const commands = new Map<string, CommandHandler>();
+    const source = NodeModule.stripTypeScriptTypes(
+      PI_T3_MCP_EXTENSION_SOURCE.replace(/^import .*;$/gm, "").replace(
+        "export default async function",
+        "async function",
+      ),
+    );
+    await NodeVM.runInNewContext(`${source}\nt3McpExtension(pi)`, {
+      process: { env: {} },
+      Buffer,
+      pi: {
+        on: (name: string, handler: Handler) => handlers.set(name, handler),
+        registerCommand: (name: string, options: { handler: CommandHandler }) =>
+          commands.set(name, options.handler),
+        ...(settings === undefined ? {} : { getSettings: () => settings }),
+      },
+    });
+    return { handlers, commands };
+  };
+
+  it("reports the reserve Pi compacts at for the current model", async () => {
+    const reported = async (settings: Record<string, unknown> | undefined) => {
+      const { handlers } = await load(settings);
+      const statuses: Array<[string, string | undefined]> = [];
+      handlers.get("agent_start")!(
+        {},
+        {
+          model: { provider: "openai", id: "big" },
+          ui: { setStatus: (key: string, text?: string) => statuses.push([key, text]) },
+        },
+      );
+      assert.equal(statuses[0]?.[0], PI_T3_COMPACTION_RESERVE_STATUS);
+      return statuses[0]?.[1];
+    };
+    assert.equal(await reported({}), "16384");
+    assert.equal(await reported({ compaction: { reserveTokens: 8_000 } }), "8000");
+    assert.equal(
+      await reported({
+        compaction: {
+          reserveTokens: 8_000,
+          modelOverrides: { "openai/big": { reserveTokens: 400_000 } },
+        },
+      }),
+      "400000",
+    );
+    assert.isUndefined(await reported({ compaction: { enabled: false } }));
+    // Pi before getSettings cannot say where it compacts.
+    assert.isUndefined(await reported(undefined));
+  });
+
+  it("uses a prepared compaction only while its cut is still current", async () => {
+    const { handlers, commands } = await load({});
+    const prepared = {
+      sessionFile: "/s/live.jsonl",
+      leafId: "e3",
+      summary: "Earlier work",
+      firstKeptEntryId: "e2",
+      tokensBefore: 100_000,
+      estimatedTokensAfter: 20_000,
+      details: { readFiles: [] },
+    };
+    const hand = (value?: unknown) =>
+      commands.get(PI_T3_PREPARED_COMPACTION_COMMAND)!(
+        value === undefined ? "" : Buffer.from(JSON.stringify(value)).toString("base64"),
+      );
+    const entry = (id: string, type = "message") => ({ id, type });
+    const branch = [entry("e1"), entry("e2"), entry("e3"), entry("e4")];
+    const compact = (
+      overrides: {
+        branchEntries?: ReadonlyArray<ReturnType<typeof entry>>;
+        customInstructions?: string;
+        sessionFile?: string;
+        tokensBefore?: number;
+      } = {},
+    ) =>
+      handlers.get("session_before_compact")!(
+        {
+          preparation: {
+            firstKeptEntryId: "e4",
+            tokensBefore: overrides.tokensBefore ?? 150_000,
+            settings: { reserveTokens: 16_384 },
+          },
+          branchEntries: overrides.branchEntries ?? branch,
+          customInstructions: overrides.customInstructions,
+          reason: "threshold",
+        },
+        {
+          model: { contextWindow: 200_000 },
+          sessionManager: { getSessionFile: () => overrides.sessionFile ?? prepared.sessionFile },
+        },
+      );
+
+    assert.isUndefined(compact());
+    await hand(prepared);
+    for (const stale of [
+      { sessionFile: "/s/other.jsonl" },
+      { branchEntries: [entry("e1"), entry("e2"), entry("e5")] },
+      { branchEntries: [...branch, entry("c1", "compaction")] },
+      { customInstructions: "Focus on tests" },
+      // 20k after the copy's compaction plus 170k since its cut does not fit under 183,616.
+      { tokensBefore: 270_000 },
+    ]) {
+      assert.isUndefined(compact(stale), JSON.stringify(stale));
+    }
+    assert.deepEqual(compact(), {
+      compaction: {
+        summary: "Earlier work",
+        firstKeptEntryId: "e2",
+        tokensBefore: 150_000,
+        details: { readFiles: [] },
+      },
+    });
+    handlers.get("session_compact")!({}, {});
+    assert.isUndefined(compact());
+    await hand(prepared);
+    await hand();
+    assert.isUndefined(compact());
   });
 });
 

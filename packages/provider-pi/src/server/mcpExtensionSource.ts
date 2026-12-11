@@ -16,6 +16,11 @@ export const T3_MCP_BEARER_ENV = "T3_MCP_BEARER_TOKEN";
 export const T3_PI_RUNTIME_MODE_ENV = "T3_PI_RUNTIME_MODE";
 export const T3_PI_MCP_EXTENSION_PATH_ENV = "T3_PI_MCP_EXTENSION_PATH";
 export const PI_T3_SERVICE_TIER_COMMAND = "t3-service-tier";
+export const PI_T3_PREPARED_COMPACTION_COMMAND = "t3-prepared-compaction";
+// Pi reports no compaction settings over RPC, so the extension reports its reserve as this status.
+export const PI_T3_COMPACTION_RESERVE_STATUS = "t3-compaction-reserve";
+// Pi's built-in compaction.reserveTokens.
+const PI_DEFAULT_COMPACTION_RESERVE_TOKENS = 16_384;
 // Anthropic models with fast mode (the \`speed\` field, no beta header); Pi's catalog lists no tiers for them.
 export const PI_ANTHROPIC_FAST_MODE_MODELS = [
   "claude-fable-5-2",
@@ -44,6 +49,9 @@ const BROWSER_INSTRUCTIONS = ${JSON.stringify(T3_CODE_BROWSER_TOOL_INSTRUCTIONS.
 const ORCHESTRATION_INSTRUCTIONS = ${JSON.stringify(T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim())};
 const PULL_REQUEST_LINKING_INSTRUCTIONS = ${JSON.stringify(PULL_REQUEST_LINKING_INSTRUCTIONS)};
 const SERVICE_TIER_COMMAND = ${JSON.stringify(PI_T3_SERVICE_TIER_COMMAND)};
+const PREPARED_COMPACTION_COMMAND = ${JSON.stringify(PI_T3_PREPARED_COMPACTION_COMMAND)};
+const COMPACTION_RESERVE_STATUS = ${JSON.stringify(PI_T3_COMPACTION_RESERVE_STATUS)};
+const DEFAULT_COMPACTION_RESERVE_TOKENS = ${PI_DEFAULT_COMPACTION_RESERVE_TOKENS};
 const ANTHROPIC_FAST_MODE_MODELS = new Set(${JSON.stringify(PI_ANTHROPIC_FAST_MODE_MODELS)});
 const PI_SKILL_MENTION_PATTERN = new RegExp(${JSON.stringify(String.raw`(?<=^|\s|${SCRIPT_PUNCTUATION.source})\p{Sc}((?:(?!${SCRIPT_PUNCTUATION.source})\S)+)`)}, "gu");
 const PI_SKILL_TRAILING_PUNCTUATION = new Set(${JSON.stringify([...SKILL_TRAILING_PUNCTUATION])});
@@ -395,6 +403,68 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     handler: async (args) => {
       serviceTier = args.trim() || undefined;
     },
+  });
+
+  pi.on("agent_start", (_event, ctx) => {
+    const settings = typeof pi.getSettings === "function" ? pi.getSettings() : undefined;
+    const compaction = settings?.compaction ?? {};
+    const model = ctx.model;
+    const reserve = settings === undefined || model === undefined || compaction.enabled === false
+      ? undefined
+      : compaction.modelOverrides?.[model.provider + "/" + model.id]?.reserveTokens ??
+        compaction.reserveTokens ?? DEFAULT_COMPACTION_RESERVE_TOKENS;
+    ctx.ui.setStatus(COMPACTION_RESERVE_STATUS, reserve === undefined ? undefined : String(reserve));
+  });
+
+  // A compaction T3 ran on a copy of this session while it worked. Pi keeps every entry from
+  // firstKeptEntryId on, so it is used only while the copy's cut and last entry are still on the
+  // branch with no compaction after them.
+  type PreparedCompaction = {
+    sessionFile: string;
+    leafId: string;
+    summary: string;
+    firstKeptEntryId: string;
+    tokensBefore: number;
+    estimatedTokensAfter: number;
+    details?: unknown;
+  };
+  let preparedCompaction: PreparedCompaction | undefined;
+  pi.registerCommand(PREPARED_COMPACTION_COMMAND, {
+    description: "Hand Pi a compaction T3 Code prepared on a copy of this session",
+    handler: async (args) => {
+      const encoded = args.trim();
+      preparedCompaction = encoded
+        ? JSON.parse(Buffer.from(encoded, "base64").toString("utf8"))
+        : undefined;
+    },
+  });
+  pi.on("session_compact", () => {
+    preparedCompaction = undefined;
+  });
+  pi.on("session_before_compact", (event, ctx) => {
+    const prepared = preparedCompaction;
+    if (prepared === undefined || event.customInstructions) return;
+    if (ctx.sessionManager.getSessionFile() !== prepared.sessionFile) return;
+    const entries = event.branchEntries;
+    const leaf = entries.findIndex((entry) => entry.id === prepared.leafId);
+    const kept = entries.findIndex((entry) => entry.id === prepared.firstKeptEntryId);
+    if (leaf === -1 || kept === -1 || kept > leaf) return;
+    if (entries.slice(leaf + 1).some((entry) => entry.type === "compaction")) return;
+    // Everything since the cut stays, so skip a copy that would leave Pi over its compaction point.
+    const after =
+      prepared.estimatedTokensAfter +
+      Math.max(0, event.preparation.tokensBefore - prepared.tokensBefore);
+    const contextWindow = ctx.model?.contextWindow;
+    const reserve = event.preparation.settings?.reserveTokens ?? 0;
+    if (contextWindow === undefined || after >= contextWindow - reserve) return;
+    return {
+      compaction: {
+        summary: prepared.summary,
+        firstKeptEntryId: prepared.firstKeptEntryId,
+        tokensBefore: event.preparation.tokensBefore,
+        details: prepared.details,
+      },
+    };
   });
 
   // An image whose declared type disagrees with its bytes makes Anthropic reject the request, and it

@@ -18160,6 +18160,7 @@
   "875789d528be06b4": "Beta: Codex prepara la compactación mientras el turno sigue trabajando y luego la aplica sin pausa. Necesita la compactación remota de Codex, disponible con el inicio de sesión de OpenAI y con claves de API.",
   "7cc83926e85df52c": "Beta: Claude compacta una copia de la sesión mientras el turno sigue trabajando y luego cambia a ella entre turnos, conservando el trabajo hecho desde entonces.",
   "f788efb14f4a1903": "Beta: OpenCode compacta una copia de la sesión mientras el turno sigue trabajando y luego cambia a ella entre turnos, añadiendo como texto el trabajo hecho desde entonces. Necesita OpenCode 1.x con la compactación automática activada.",
+  "7359e94bcc59f09e": "Beta: Pi compacta una copia de la sesión mientras el turno sigue trabajando y la usa en cuanto Pi fuera a compactar, conservando el trabajo hecho desde entonces. Necesita la compactación automática de Pi.",
   "5c23fb5b38762b09": "Proyecto de GCP",
   "fddda8ab066bb6b8": "Ubicación de GCP",
   "ec1c7c1a84bb3b28": "Fuente ACP",

@@ -18254,6 +18254,7 @@
   "875789d528be06b4": "Bêta : Codex prépare le compactage pendant que le tour continue de travailler, puis l’applique sans pause. Nécessite le compactage distant de Codex, disponible avec la connexion OpenAI et les clés API.",
   "7cc83926e85df52c": "Bêta : Claude compacte une copie de la session pendant que le tour continue de travailler, puis bascule dessus entre deux tours en gardant le travail fait depuis.",
   "f788efb14f4a1903": "Bêta : OpenCode compacte une copie de la session pendant que le tour continue de travailler, puis bascule dessus entre deux tours en ajoutant sous forme de texte le travail fait depuis. Nécessite OpenCode 1.x avec le compactage automatique activé.",
+  "7359e94bcc59f09e": "Bêta : Pi compacte une copie de la session pendant que le tour continue de travailler, puis l'utilise dès que Pi devrait compacter, en gardant le travail fait depuis. Nécessite le compactage automatique de Pi.",
   "5c23fb5b38762b09": "Projet GCP",
   "fddda8ab066bb6b8": "Région GCP",
   "ec1c7c1a84bb3b28": "Source ACP",

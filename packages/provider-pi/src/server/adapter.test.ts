@@ -57,7 +57,11 @@ import {
 } from "./adapter.ts";
 import { makePiRpcConnection, type PiRpcRecord } from "./rpc.ts";
 import { loadMcpBridge } from "./mcpBridge.testkit.ts";
-import { PI_T3_SERVICE_TIER_COMMAND } from "./mcpExtensionSource.ts";
+import {
+  PI_T3_COMPACTION_RESERVE_STATUS,
+  PI_T3_PREPARED_COMPACTION_COMMAND,
+  PI_T3_SERVICE_TIER_COMMAND,
+} from "./mcpExtensionSource.ts";
 import { turnItemOutputText } from "../../../client-runtime/src/work-log/itemDetail.ts";
 
 const layerTest = Layer.mergeAll(
@@ -265,6 +269,10 @@ const makeFakePiWithResponses = Effect.fnUntraced(function* (
   let promptDisposition = true;
   let currentModel = "default";
   const serviceTierCommand = `/${PI_T3_SERVICE_TIER_COMMAND}`;
+  const extensionCommand = (message: unknown) =>
+    [serviceTierCommand, `/${PI_T3_PREPARED_COMPACTION_COMMAND}`].some((command) =>
+      String(message).startsWith(command),
+    );
 
   const emit = (record: PiRpcRecord, chunkBytes?: number) =>
     Effect.gen(function* () {
@@ -326,6 +334,9 @@ const makeFakePiWithResponses = Effect.fnUntraced(function* (
         if (String(record["message"]).startsWith(serviceTierCommand)) {
           serviceTier = String(record["message"]).slice(serviceTierCommand.length).trim() || null;
           return promptDisposition ? { ...base, data: { disposition: "handled" } } : base;
+        }
+        if (extensionCommand(record["message"])) {
+          return { ...base, data: { disposition: "handled" } };
         }
         if (isCompacting) {
           return { ...base, success: false, error: PI_COMPACTING_PROMPT_ERROR };
@@ -403,10 +414,7 @@ const makeFakePiWithResponses = Effect.fnUntraced(function* (
         stdinBuffer = stdinBuffer.slice(newline + 1);
         if (line.length === 0) continue;
         const record = decodeJsonLine(line) as PiRpcRecord;
-        if (
-          record["type"] === "prompt" &&
-          !String(record["message"]).startsWith(serviceTierCommand)
-        ) {
+        if (record["type"] === "prompt" && !extensionCommand(record["message"])) {
           promptThinkingLevels.push(thinkingLevel);
           promptModels.push(currentModel);
           promptServiceTiers.push(serviceTier);
@@ -558,6 +566,7 @@ const makeAdapter = Effect.fnUntraced(function* (
   launchArgs = "",
   forkFake?: FakePi,
   continuationRequests?: PiAdapterV2Options["continuationRequests"],
+  backgroundCompaction = false,
 ) {
   const spawner =
     forkFake === undefined
@@ -573,7 +582,13 @@ const makeAdapter = Effect.fnUntraced(function* (
       displayName: undefined,
       enabled: true,
       environment: [],
-      config: { enabled: true, binaryPath: "pi", launchArgs, customModels: [] },
+      config: {
+        enabled: true,
+        binaryPath: "pi",
+        launchArgs,
+        backgroundCompaction,
+        customModels: [],
+      },
     }).pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       Effect.provideService(HostProcess.Environment, {}),
@@ -585,7 +600,13 @@ const makeAdapter = Effect.fnUntraced(function* (
   }
   return yield* makePiAdapterV2({
     instanceId: PI_INSTANCE_ID,
-    settings: { enabled: true, binaryPath: "pi", launchArgs, customModels: [] },
+    settings: {
+      enabled: true,
+      binaryPath: "pi",
+      launchArgs,
+      backgroundCompaction,
+      customModels: [],
+    },
     environment: {},
   }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
 });
@@ -598,8 +619,15 @@ const openRuntime = Effect.fnUntraced(function* (
   forkFake?: FakePi,
   continuationRequests?: PiAdapterV2Options["continuationRequests"],
   initialNativeThreadId?: string,
+  backgroundCompaction = false,
 ) {
-  const adapter = yield* makeAdapter(fake, "", forkFake, continuationRequests);
+  const adapter = yield* makeAdapter(
+    fake,
+    "",
+    forkFake,
+    continuationRequests,
+    backgroundCompaction,
+  );
   const runtime = yield* adapter.openSession({
     threadId,
     providerSessionId,
@@ -5174,6 +5202,129 @@ describe("PiAdapterV2", () => {
       const terminal = yield* takeEvent((event) => event.type === "turn.terminal");
       assert.isTrue(terminal.type === "turn.terminal" && terminal.status === "completed");
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "compacts a copy of the live session in another Pi and hands the result to the live one",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const dir = yield* fileSystem.makeTempDirectoryScoped();
+        const sessionFile = `${dir}/live.jsonl`;
+        // Pi is mid-append: the torn last line must stay out of the copy and the live file.
+        const live = [
+          JSON.stringify({ type: "session", version: 3, id: "s", cwd: dir }),
+          JSON.stringify(sessionMessage("u1", null, "user", 1)),
+          JSON.stringify(sessionMessage("a1", "u1", "assistant", 2)),
+          '{"type":"message","id":"a2","parentId":"a1","mess',
+        ].join("\n");
+        yield* fileSystem.writeFileString(sessionFile, live);
+        const fake = yield* makeFakePi;
+        const forkFake = yield* makeFakePiWithResponses((request, response) =>
+          Effect.succeed(
+            request["type"] === "compact"
+              ? {
+                  ...response,
+                  data: {
+                    summary: "Earlier work",
+                    firstKeptEntryId: "a1",
+                    tokensBefore: 120_000,
+                    estimatedTokensAfter: 30_000,
+                    details: { readFiles: ["a.ts"], modifiedFiles: [] },
+                  },
+                }
+              : response,
+          ),
+        );
+        const { runtime: plain } = yield* openRuntime(yield* makeFakePi);
+        assert.isUndefined(plain.prepareCompaction);
+        const { runtime, takeEvent } = yield* openRuntime(
+          fake,
+          "default",
+          THREAD_ID,
+          SESSION_ID,
+          forkFake,
+          undefined,
+          undefined,
+          true,
+        );
+        const model = { provider: "openai", id: "model-a", contextWindow: 200_000 };
+        fake.queueState({ sessionFile, model });
+        const providerThread = yield* runtime.ensureThread({
+          threadId: THREAD_ID,
+          modelSelection: modelSelection("default"),
+          runtimePolicy,
+        });
+        fake.queueState({ sessionFile, model, thinkingLevel: "medium" });
+
+        const prepared = yield* runtime.prepareCompaction!({
+          providerThread,
+          modelSelection: modelSelection("default"),
+        });
+        assert.deepEqual(prepared, {
+          nativeThreadId: sessionFile,
+          sourceNativeThreadId: sessionFile,
+          cutPoint: "a1",
+          modelSelection: modelSelection("default"),
+          afterTokenCount: 30_000,
+        });
+        const copyArgs = forkFake.lastSpawn().args;
+        assert.notEqual(copyArgs[copyArgs.indexOf("--fork") + 1], sessionFile);
+        assert.isTrue(copyArgs.includes("--session-dir") && copyArgs.includes("--no-extensions"));
+        assert.deepEqual(
+          forkFake.allRequests().map((request) => request["type"]),
+          ["set_model", "set_thinking_level", "compact"],
+        );
+        assert.equal(forkFake.allRequests()[1]?.["level"], "medium");
+        assert.equal(yield* fileSystem.readFileString(sessionFile), live);
+        const handed = fake
+          .allRequests()
+          .map((request) => String(request["message"]))
+          .filter((message) => message.startsWith(`/${PI_T3_PREPARED_COMPACTION_COMMAND}`));
+        assert.deepEqual(
+          JSON.parse(Buffer.from(handed[0]!.split(" ")[1]!, "base64").toString("utf8")),
+          {
+            sessionFile,
+            leafId: "a1",
+            summary: "Earlier work",
+            firstKeptEntryId: "a1",
+            tokensBefore: 120_000,
+            estimatedTokensAfter: 30_000,
+            details: { readFiles: ["a.ts"], modifiedFiles: [] },
+          },
+        );
+
+        yield* runtime.discardPreparedCompaction!(prepared);
+        assert.equal(
+          fake.allRequests().at(-1)?.["message"],
+          `/${PI_T3_PREPARED_COMPACTION_COMMAND}`,
+        );
+
+        // Pi's compaction point reaches the scheduler only, never stored usage.
+        assert.isUndefined(yield* runtime.compactionThreshold!(sessionFile));
+        yield* startTurn(runtime, providerThread);
+        yield* fake.takeRequest("prompt");
+        yield* fake.emit({ type: "agent_start" });
+        yield* fake.emit({
+          type: "extension_ui_request",
+          method: "setStatus",
+          statusKey: PI_T3_COMPACTION_RESERVE_STATUS,
+          statusText: "16384",
+        });
+        yield* fake.emit({ type: "message_update", usage: { totalTokens: 150_000 } });
+        const usage = yield* takeEvent(
+          (event) =>
+            event.type === "provider_turn.updated" &&
+            event.providerTurn.tokenUsage?.usedTokens === 150_000,
+        );
+        assert.isTrue(
+          usage.type === "provider_turn.updated" &&
+            usage.providerTurn.tokenUsage?.autoCompactThreshold === undefined,
+        );
+        assert.equal(yield* runtime.compactionThreshold!(sessionFile), 200_000 - 16_384);
+        assert.isUndefined(yield* runtime.compactionThreshold!(`${dir}/other.jsonl`));
+        assert.isUndefined(plain.compactionThreshold);
+      }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
   it.effect("keeps the turn open and updates one retry row through final failure", () =>

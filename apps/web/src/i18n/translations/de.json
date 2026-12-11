@@ -18247,6 +18247,7 @@
   "875789d528be06b4": "Beta: Codex bereitet die Komprimierung vor, während der Turn weiterarbeitet, und setzt sie dann ohne Pause ein. Benötigt die Remote-Komprimierung von Codex, die es mit OpenAI-Anmeldung und API-Schlüsseln gibt.",
   "7cc83926e85df52c": "Beta: Claude komprimiert eine Kopie der Sitzung, während der Turn weiterarbeitet, und wechselt zwischen zwei Turns zu ihr, ohne die Arbeit seitdem zu verlieren.",
   "f788efb14f4a1903": "Beta: OpenCode komprimiert eine Kopie der Sitzung, während der Turn weiterarbeitet, und wechselt zwischen zwei Turns zu ihr. Die Arbeit seitdem kommt als Text dazu. Benötigt OpenCode 1.x mit aktivierter automatischer Komprimierung.",
+  "7359e94bcc59f09e": "Beta: Pi komprimiert eine Kopie der Sitzung, während der Turn weiterarbeitet, und nutzt sie, sobald Pi komprimieren würde, ohne die Arbeit seitdem zu verlieren. Benötigt die automatische Komprimierung von Pi.",
   "5c23fb5b38762b09": "GCP-Projekt",
   "fddda8ab066bb6b8": "GCP-Standort",
   "ec1c7c1a84bb3b28": "ACP-Quelle",

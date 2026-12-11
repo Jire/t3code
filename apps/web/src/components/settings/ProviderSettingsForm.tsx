@@ -153,6 +153,12 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string | Msg> = new Map([
     ),
   ],
   [
+    "Beta: Pi compacts a copy of the session while the turn keeps working, then uses it the moment Pi would compact, keeping the work done since. Needs Pi's auto-compaction.",
+    msg(
+      "Beta: Pi compacts a copy of the session while the turn keeps working, then uses it the moment Pi would compact, keeping the work done since. Needs Pi's auto-compaction.",
+    ),
+  ],
+  [
     "Path to the Claude binary used by this instance.",
     msg("Path to the Claude binary used by this instance."),
   ],

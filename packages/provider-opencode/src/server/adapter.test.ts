@@ -402,7 +402,10 @@ const makeBackgroundCompactionHarness = Effect.fn("makeBackgroundCompactionHarne
     promptAsync: [] as Array<{ readonly sessionID: string }>,
     abort: 0,
   };
-  let copy = fixture.copy;
+  const sessions = new Map<string, ReadonlyArray<unknown>>([
+    [sourceId, fixture.source],
+    [copyId, fixture.copy],
+  ]);
   const nativeEvents = asyncEventStream();
   const harness = yield* makeOpenCodeRuntimeHarness(
     suffix,
@@ -422,19 +425,40 @@ const makeBackgroundCompactionHarness = Effect.fn("makeBackgroundCompactionHarne
         }),
         update: async () => ({ data: {} }),
         messages: async ({ sessionID }: { sessionID: string }) => ({
-          data: sessionID === copyId ? copy : fixture.source,
+          data: sessions.get(sessionID) ?? [],
         }),
-        fork: async (input: unknown) => {
+        // The first fork is the compaction copy; later ones copy what precedes messageID.
+        fork: async (input: { readonly sessionID: string; readonly messageID?: string }) => {
           calls.fork.push(input);
-          return { data: { id: copyId, time: { created: 1, updated: 1 } } };
+          if (calls.fork.length === 1 && calls.summarize.length === 0 && fixture.onSummarize) {
+            return { data: { id: copyId, time: { created: 1, updated: 1 } } };
+          }
+          const id = `${sourceId}-fork-${calls.fork.length}`;
+          const messages = (sessions.get(input.sessionID) ?? []) as ReadonlyArray<{
+            readonly info: { readonly id: string };
+          }>;
+          const end = messages.findIndex((message) => message.info.id === input.messageID);
+          sessions.set(id, end < 0 ? messages : messages.slice(0, end));
+          return { data: { id, time: { created: 1, updated: 1 } } };
         },
         summarize: async (input: unknown) => {
           calls.summarize.push(input);
-          copy = fixture.onSummarize?.() ?? copy;
+          sessions.set(copyId, fixture.onSummarize?.() ?? sessions.get(copyId) ?? []);
           return { data: true };
         },
-        prompt: async (input: { readonly sessionID: string }) => {
+        prompt: async (input: {
+          readonly sessionID: string;
+          readonly messageID: string;
+          readonly parts: ReadonlyArray<unknown>;
+        }) => {
           calls.prompt.push(input);
+          sessions.set(input.sessionID, [
+            ...(sessions.get(input.sessionID) ?? []),
+            {
+              info: { id: input.messageID, role: "user", time: { created: 4 } },
+              parts: input.parts,
+            },
+          ]);
           return { data: {} };
         },
         promptAsync: async (input: { readonly sessionID: string }) => {
@@ -3626,12 +3650,54 @@ describe("OpenCodeAdapterV2", () => {
       const [part] = (tail?.["parts"] ?? []) as ReadonlyArray<{
         synthetic?: boolean;
         text: string;
+        metadata?: unknown;
       }>;
       assert.isTrue(part?.synthetic);
       assert.include(part?.text ?? "", 'Assistant called bash with {"command":"echo TAIL"}');
       assert.include(part?.text ?? "", "bash returned: TAIL-OUTPUT");
       assert.include(part?.text ?? "", "Assistant: The tests print TAIL-OUTPUT.");
       assert.notInclude(part?.text ?? "", "running them");
+      assert.deepEqual(part?.metadata, { t3CompactedFrom: harness.sourceId });
+
+      // Turns from before the switch name the source's messages; it still holds them uncompacted.
+      const turns = [
+        providerTurn({ id: "turn-1", ordinal: 1, nativeId: "msg-1" }),
+        providerTurn({ id: "turn-2", ordinal: 2, nativeId: "msg-3" }),
+      ];
+      const rewound = yield* harness.runtime.rollbackThread({
+        providerThread: moved!,
+        target: {
+          type: "provider_turn",
+          checkpointId: CheckpointId.make("bg-rewind"),
+          appRunOrdinal: 1,
+          providerTurn: turns[0]!,
+        },
+        providerThreadTurns: turns,
+      });
+      const forked = yield* harness.runtime.forkThread({
+        sourceProviderThread: moved!,
+        sourceProviderTurns: turns,
+        providerTurnId: turns[0]!.id,
+        targetThreadId: ThreadId.make("thread-opencode-bg-fork"),
+      });
+      assert.equal(rewound.providerThread.nativeThreadRef?.nativeId, `${harness.sourceId}-fork-1`);
+      assert.equal(forked.nativeThreadRef?.nativeId, `${harness.sourceId}-fork-2`);
+      const lost = yield* harness.runtime
+        .forkThread({
+          sourceProviderThread: moved!,
+          sourceProviderTurns: [
+            ...turns,
+            providerTurn({ id: "turn-3", ordinal: 3, nativeId: "msg-gone" }),
+          ],
+          providerTurnId: turns[1]!.id,
+          targetThreadId: ThreadId.make("thread-opencode-bg-lost"),
+        })
+        .pipe(Effect.flip);
+      assert.equal(lost._tag, "ProviderAdapterForkThreadError");
+      assert.deepEqual(harness.calls.fork, [
+        { sessionID: harness.sourceId, messageID: "msg-3" },
+        { sessionID: harness.sourceId, messageID: "msg-3" },
+      ]);
 
       yield* harness.startTurn("next", moved!);
       assert.deepEqual(

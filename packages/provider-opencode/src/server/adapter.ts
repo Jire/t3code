@@ -272,7 +272,6 @@ function accumulateOpenCodeStepUsage(
 function openCodeContextUsage(
   lastStep: OpenCodeStepUsage | null,
   contextWindow: number | undefined,
-  autoCompactThreshold: number | undefined,
   completedAt: DateTime.Utc,
 ): Pick<OrchestrationV2ProviderTurn, "tokenUsage"> {
   if (lastStep === null) return {};
@@ -286,7 +285,6 @@ function openCodeContextUsage(
       cachedInputTokens: tokens.cache.read,
       outputTokens: tokens.output,
       reasoningOutputTokens: tokens.reasoning,
-      ...(autoCompactThreshold === undefined ? {} : { autoCompactThreshold }),
       updatedAt: DateTime.formatIso(completedAt),
     },
   };
@@ -398,6 +396,10 @@ function renderOpenCodeCompactionTail(messages: ReadonlyArray<OpenCodeMessageWit
   }
   return blocks.join("\n\n");
 }
+
+// Metadata on the compacted copy's tail message naming the session it was copied from; earlier
+// turns' message ids live there, since a fork gives every message a new id.
+const OPENCODE_COMPACTED_FROM = "t3CompactedFrom";
 
 // OpenCode's own estimate (util/token.ts): four characters a token.
 const openCodeTokenEstimate = (text: string) => Math.round(text.length / 4);
@@ -1373,6 +1375,22 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                 compaction: compactionConfig.value,
                 outputTokenMax,
               });
+        // The model each native session last ran with, for its compaction point.
+        const modelBySession = new Map<string, string>();
+        // Kept out of stored token usage so nothing outside background compaction changes.
+        const compactionThreshold = Effect.fnUntraced(function* (nativeThreadId: string) {
+          const model = modelBySession.get(nativeThreadId);
+          const parsed = model === undefined ? null : OpenCodeRuntime.parseOpenCodeModelSlug(model);
+          if (model === undefined || parsed === null) return undefined;
+          yield* Effect.all(
+            [
+              OpenCodeRuntime.readOpenCodeCatalogModel(client, parsed, undefined, variantCache),
+              readCompactionConfig(),
+            ],
+            { concurrency: "unbounded" },
+          );
+          return autoCompactThresholdFor(model);
+        });
         const commandReceipts = new Map<string, Deferred.Deferred<void>>();
         const commandControllers = new Map<string, Set<AbortController>>();
         const pendingRequests = new Map<string, PendingOpenCodeRequest>();
@@ -1523,18 +1541,14 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
           promptDropped = false,
           runningUsageAt: DateTime.Utc | null = null,
         ) {
-          // Usage is measured afresh on every report; a step before a compaction is stale.
-          const { tokenUsage: _reportedUsage, ...reported } = turn.providerTurn;
+          // Running reports measure usage afresh; a step before a compaction is stale.
+          const { tokenUsage: _reportedUsage, ...withoutUsage } = turn.providerTurn;
+          const reported = options.settings.backgroundCompaction ? withoutUsage : turn.providerTurn;
           const contextWindow = variantCache.get(turn.modelSelection.model.trim())?.contextWindow;
           const providerTurn: OrchestrationV2ProviderTurn = {
             ...reported,
             ...(completedAt === null && runningUsageAt !== null
-              ? openCodeContextUsage(
-                  turn.usage.lastStep,
-                  contextWindow,
-                  autoCompactThresholdFor(turn.modelSelection.model),
-                  runningUsageAt,
-                )
+              ? openCodeContextUsage(turn.usage.lastStep, contextWindow, runningUsageAt)
               : {}),
             nativeTurnRef:
               turn.nativeUserMessageId === null
@@ -1568,12 +1582,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                           reasoningTokens: turn.usage.reasoningTokens,
                           hasSubagents: turn.usage.hasSubagents,
                         },
-                  ...openCodeContextUsage(
-                    turn.usage.lastStep,
-                    contextWindow,
-                    autoCompactThresholdFor(turn.modelSelection.model),
-                    completedAt,
-                  ),
+                  ...openCodeContextUsage(turn.usage.lastStep, contextWindow, completedAt),
                 }),
           };
           Object.assign(turn.providerTurn, providerTurn);
@@ -2581,22 +2590,15 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                   yield* resolveRuntimeRequest(pending.nativeRequestId, "cancelled");
                 }
               }
-              // Prompts read the catalog only for variants; a completed turn needs its context
-              // window and compaction point.
+              // Prompts read the catalog only for variants; a completed turn needs its context window.
               const parsedModel = OpenCodeRuntime.parseOpenCodeModelSlug(turn.modelSelection.model);
               if (status === "completed" && turn.usage.lastStep !== null && parsedModel !== null) {
                 yield* restore(
-                  Effect.all(
-                    [
-                      OpenCodeRuntime.readOpenCodeCatalogModel(
-                        client,
-                        parsedModel,
-                        undefined,
-                        variantCache,
-                      ),
-                      readCompactionConfig(),
-                    ],
-                    { concurrency: "unbounded" },
+                  OpenCodeRuntime.readOpenCodeCatalogModel(
+                    client,
+                    parsedModel,
+                    undefined,
+                    variantCache,
                   ),
                 ).pipe(Effect.exit);
               }
@@ -3946,6 +3948,29 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
             client.session.get({ sessionID }, { signal }),
           ).pipe(Effect.map((response) => unwrapData("session.get", response)));
 
+        // A turn from before a background compaction switch names a message of the session the
+        // copy was made from. That session still holds it, uncompacted, so a rewind forks it there.
+        const findBoundarySession = Effect.fnUntraced(function* (
+          sessionId: string,
+          messages: ReadonlyArray<OpenCodeMessageWithParts>,
+          boundaryMessageId: string,
+        ) {
+          let current = { sessionId, messages };
+          for (let hops = 0; hops < 8; hops += 1) {
+            const index = current.messages.findIndex(({ info }) => info.id === boundaryMessageId);
+            if (index >= 0) return { ...current, index };
+            const source = current.messages
+              .flatMap(({ parts }) => parts)
+              .map((part) =>
+                part.type === "text" ? part.metadata?.[OPENCODE_COMPACTED_FROM] : undefined,
+              )
+              .findLast((value): value is string => typeof value === "string");
+            if (source === undefined) return undefined;
+            current = { sessionId: source, messages: yield* readMessages(source) };
+          }
+          return undefined;
+        });
+
         const backgroundCompactionError = (detail: string, cause?: unknown) =>
           new ProviderAdapter.ProviderAdapterProtocolError({
             driver: OPENCODE_PROVIDER,
@@ -4115,9 +4140,9 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
             ) {
               return null;
             }
-            const tailMessageId =
-              tailText.length === 0 ? null : yield* makeOpenCodeMessageId(messageIdClock);
-            if (tailMessageId !== null) {
+            // Sent even with no tail: its metadata names the source, which rollback and fork need.
+            const tailMessageId = yield* makeOpenCodeMessageId(messageIdClock);
+            {
               const agent = sourceMessages.findLast((message) => message.info.role === "user")?.info
                 .agent;
               const payload = {
@@ -4130,7 +4155,11 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                   {
                     type: "text" as const,
                     synthetic: true,
-                    text: `The conversation continued after the summary above. What happened since, in order:\n\n${tailText}`,
+                    text:
+                      tailText.length === 0
+                        ? "The conversation continued after the summary above with nothing new."
+                        : `The conversation continued after the summary above. What happened since, in order:\n\n${tailText}`,
+                    metadata: { [OPENCODE_COMPACTED_FROM]: sourceId },
                   },
                 ],
               };
@@ -4146,9 +4175,10 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
             } satisfies OrchestrationV2ProviderThread;
             const copyState = registerThread(copy, moved, state?.appThread ?? null);
             // Its event may still be on the way; a known message starts no wake.
-            if (tailMessageId !== null && !copyState.userMessageIds.includes(tailMessageId)) {
+            if (!copyState.userMessageIds.includes(tailMessageId)) {
               copyState.userMessageIds.push(tailMessageId);
             }
+            modelBySession.set(prepared.nativeThreadId, prepared.modelSelection.model);
             return moved;
           },
           (effect, applyInput) =>
@@ -4281,7 +4311,12 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
               message: { ...turnInput.message, text: "/compact" },
             }),
           ...(options.settings.backgroundCompaction
-            ? { prepareCompaction, applyPreparedCompaction, discardPreparedCompaction }
+            ? {
+                prepareCompaction,
+                applyPreparedCompaction,
+                discardPreparedCompaction,
+                compactionThreshold,
+              }
             : {}),
           resumeTurn: (input) => runtimeSession.startTurn(ProviderAdapter.resumeTurnInput(input)),
           startTurn: Effect.fn("OpencodeAdapter.startTurn")(
@@ -4316,7 +4351,8 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
               }
               yield* applyPermissionRules(state, turnInput.runtimePolicy);
               if (options.settings.backgroundCompaction) {
-                // A running turn reports its compaction point only once both are cached.
+                modelBySession.set(sessionId, turnInput.modelSelection.model);
+                // Cached here so the scheduler's compactionThreshold reads need no request.
                 yield* Effect.all(
                   [
                     OpenCodeRuntime.readOpenCodeCatalogModel(
@@ -4920,20 +4956,22 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
               }
               let retainedThread = rollbackInput.providerThread;
               if (boundaryMessageId !== undefined) {
-                const boundaryIndex = messages.findIndex(
-                  ({ info }) => info.id === boundaryMessageId,
-                );
-                if (boundaryIndex < 0)
+                const boundary = yield* findBoundarySession(sessionId, messages, boundaryMessageId);
+                if (boundary === undefined)
                   return yield* protocolError(
                     "The OpenCode rewind boundary is no longer available.",
                   );
+                const boundaryIndex = boundary.index;
                 const fork = unwrapData(
                   "session.fork",
                   yield* sdkCall(
                     "session.fork",
-                    { sessionID: sessionId, messageID: boundaryMessageId },
+                    { sessionID: boundary.sessionId, messageID: boundaryMessageId },
                     () =>
-                      client.session.fork({ sessionID: sessionId, messageID: boundaryMessageId }),
+                      client.session.fork({
+                        sessionID: boundary.sessionId,
+                        messageID: boundaryMessageId,
+                      }),
                   ),
                 );
                 const retained = unwrapData(
@@ -5009,15 +5047,29 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                 }
                 boundaryMessageId = openCodeBoundaryAfterProviderTurn(sourceTurns, selected.id);
               }
+              // OpenCode forks before any id it is given, so an unknown one would copy nothing.
+              const forkFrom =
+                boundaryMessageId === undefined
+                  ? { sessionId: sourceSessionId }
+                  : yield* findBoundarySession(
+                      sourceSessionId,
+                      yield* readMessages(sourceSessionId),
+                      boundaryMessageId,
+                    );
+              if (forkFrom === undefined) {
+                return yield* protocolError(
+                  `OpenCode no longer has the message after turn ${forkInput.providerTurnId}, so it cannot fork there`,
+                );
+              }
               const response = yield* sdkCall(
                 "session.fork",
                 {
-                  sessionID: sourceSessionId,
+                  sessionID: forkFrom.sessionId,
                   ...(boundaryMessageId === undefined ? {} : { messageID: boundaryMessageId }),
                 },
                 () =>
                   client.session.fork({
-                    sessionID: sourceSessionId,
+                    sessionID: forkFrom.sessionId,
                     ...(boundaryMessageId === undefined ? {} : { messageID: boundaryMessageId }),
                   }),
               );

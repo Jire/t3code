@@ -19590,6 +19590,7 @@
   "914a766c2fee9866": "Kompaktuj w tle",
   "875789d528be06b4": "Beta: Codex przygotowuje kompaktowanie, gdy tura dalej pracuje, a potem podmienia je bez pauzy. Wymaga zdalnego kompaktowania Codex, dostępnego przy logowaniu OpenAI i kluczach API.",
   "7cc83926e85df52c": "Beta: Claude kompaktuje kopię sesji, gdy tura dalej pracuje, a potem przełącza się na nią między turami, zachowując pracę wykonaną w międzyczasie.",
+  "f788efb14f4a1903": "Beta: OpenCode kompaktuje kopię sesji, gdy tura dalej pracuje, a potem przełącza się na nią między turami, dodając pracę wykonaną w międzyczasie jako tekst. Wymaga OpenCode 1.x z włączonym automatycznym kompaktowaniem.",
   "5c23fb5b38762b09": "Projekt GCP",
   "fddda8ab066bb6b8": "Lokalizacja GCP",
   "ec1c7c1a84bb3b28": "Źródło ACP",

@@ -227,6 +227,12 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string | Msg> = new Map([
     msg("Leave blank to let T3 Code spawn the server when needed."),
   ],
   ["Stored separately on the host.", msg("Stored separately on the host.")],
+  [
+    "Beta: OpenCode compacts a copy of the session while the turn keeps working, then switches to it between turns, adding the work done since as text. Needs OpenCode 1.x with auto-compaction on.",
+    msg(
+      "Beta: OpenCode compacts a copy of the session while the turn keeps working, then switches to it between turns, adding the work done since as text. Needs OpenCode 1.x with auto-compaction on.",
+    ),
+  ],
   ["Path to the Pi coding agent binary.", msg("Path to the Pi coding agent binary.")],
   [
     "Additional CLI arguments passed to pi --mode rpc on session start.",

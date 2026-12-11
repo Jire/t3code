@@ -17946,6 +17946,7 @@
   "914a766c2fee9866": "Compact in the background",
   "875789d528be06b4": "Beta: Codex prepares the compaction while the turn keeps working, then swaps it in without pausing. Needs Codex's remote compaction, which OpenAI sign-in and API keys have.",
   "7cc83926e85df52c": "Beta: Claude compacts a copy of the session while the turn keeps working, then switches to it between turns, keeping the work done since.",
+  "f788efb14f4a1903": "Beta: OpenCode compacts a copy of the session while the turn keeps working, then switches to it between turns, adding the work done since as text. Needs OpenCode 1.x with auto-compaction on.",
   "5c23fb5b38762b09": "GCP project",
   "fddda8ab066bb6b8": "GCP location",
   "ec1c7c1a84bb3b28": "ACP source",

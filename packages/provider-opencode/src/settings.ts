@@ -50,13 +50,22 @@ export const OpenCodeSettings = makeProviderSettingsSchema(
         },
       }),
     ),
+    backgroundCompaction: Schema.Boolean.pipe(
+      Schema.withDecodingDefault(Effect.succeed(false)),
+      Schema.annotateKey({
+        title: "Compact in the background",
+        description:
+          "Beta: OpenCode compacts a copy of the session while the turn keeps working, then switches to it between turns, adding the work done since as text. Needs OpenCode 1.x with auto-compaction on.",
+        providerSettingsForm: { control: "switch", clearWhenEmpty: "omit" },
+      }),
+    ),
     customModels: Schema.Array(CustomModelSetting).pipe(
       Schema.withDecodingDefault(Effect.succeed([])),
       Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
     ),
   },
   {
-    order: ["binaryPath", "serverUrl", "serverPassword"],
+    order: ["binaryPath", "serverUrl", "serverPassword", "backgroundCompaction"],
   },
 );
 export type OpenCodeSettings = typeof OpenCodeSettings.Type;

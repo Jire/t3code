@@ -5311,15 +5311,25 @@ describe("PiAdapterV2", () => {
           statusKey: PI_T3_COMPACTION_RESERVE_STATUS,
           statusText: "16384",
         });
-        yield* fake.emit({ type: "message_update", usage: { totalTokens: 150_000 } });
+        // Providers behind some proxies stream zero usage and report it on the finished message.
+        yield* fake.emit({ type: "message_update", usage: { totalTokens: 0 } });
+        yield* fake.emit({
+          type: "message_end",
+          message: {
+            role: "assistant",
+            content: [],
+            usage: { input: 149_000, totalTokens: 150_000 },
+          },
+        });
         const usage = yield* takeEvent(
           (event) =>
-            event.type === "provider_turn.updated" &&
-            event.providerTurn.tokenUsage?.usedTokens === 150_000,
+            event.type === "provider_turn.updated" && event.providerTurn.tokenUsage !== undefined,
         );
         assert.isTrue(
           usage.type === "provider_turn.updated" &&
-            usage.providerTurn.tokenUsage?.autoCompactThreshold === undefined,
+            usage.providerTurn.status === "running" &&
+            usage.providerTurn.tokenUsage?.usedTokens === 150_000 &&
+            usage.providerTurn.tokenUsage.autoCompactThreshold === undefined,
         );
         assert.equal(yield* runtime.compactionThreshold!(sessionFile), 200_000 - 16_384);
         assert.isUndefined(yield* runtime.compactionThreshold!(`${dir}/other.jsonl`));

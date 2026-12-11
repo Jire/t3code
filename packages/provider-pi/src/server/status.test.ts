@@ -175,7 +175,6 @@ const settings = {
   enabled: true,
   binaryPath: "pi",
   launchArgs: "",
-  backgroundCompaction: false,
   customModels: [],
 } as const;
 

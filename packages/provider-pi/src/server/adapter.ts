@@ -513,6 +513,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       const scope = yield* Effect.scope;
       const cwd = input.runtimePolicy.cwd ?? host.paths.cwd;
       const mcpSession = yield* mcpSessions.read(input.threadId);
+      const backgroundCompactionEnabled = input.backgroundCompaction ?? Effect.succeed(false);
       const provideCacheFs = <A, E>(effect: Effect.Effect<A, E, FileSystem.FileSystem>) =>
         effect.pipe(
           Effect.provideService(FileSystem.FileSystem, fileSystem),
@@ -2533,7 +2534,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             }
             // Some providers stream zero usage and report it only on the finished message, whose
             // totalTokens is the context Pi compares to its compaction point.
-            if (options.settings.backgroundCompaction) {
+            if (yield* backgroundCompactionEnabled) {
               yield* reportLiveUsage(turn, recordField(message, "usage"));
             }
             return;
@@ -3168,6 +3169,9 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         }) {
           const sessionFile = prepareInput.providerThread.nativeThreadRef?.nativeId;
           const state = threadState;
+          if (!(yield* backgroundCompactionEnabled)) {
+            return yield* protocolError("Background compaction is off");
+          }
           if (
             closed ||
             sessionFile == null ||
@@ -3242,6 +3246,9 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               estimatedTokensAfter === undefined
             ) {
               return yield* protocolError("Pi did not compact the copy", result);
+            }
+            if (!(yield* backgroundCompactionEnabled)) {
+              return yield* protocolError("Background compaction turned off");
             }
             yield* handPreparedCompaction({
               sessionFile,
@@ -3790,21 +3797,20 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           }),
         // Pi uses a prepared compaction at its own compaction point, mid-turn or at /compact,
         // without moving sessions, so turn start has nothing to apply.
-        ...(options.settings.backgroundCompaction
-          ? {
-              prepareCompaction,
-              discardPreparedCompaction,
-              compactionThreshold: (nativeThreadId: string) =>
-                Effect.sync(() =>
-                  threadState?.providerThread.nativeThreadRef?.nativeId !== nativeThreadId ||
-                  contextWindow === null ||
-                  compactionReserveTokens === null ||
-                  contextWindow <= compactionReserveTokens
-                    ? undefined
-                    : contextWindow - compactionReserveTokens,
-                ),
-            }
-          : {}),
+        prepareCompaction,
+        discardPreparedCompaction,
+        compactionThreshold: (nativeThreadId: string) =>
+          backgroundCompactionEnabled.pipe(
+            Effect.map((enabled) =>
+              !enabled ||
+              threadState?.providerThread.nativeThreadRef?.nativeId !== nativeThreadId ||
+              contextWindow === null ||
+              compactionReserveTokens === null ||
+              contextWindow <= compactionReserveTokens
+                ? undefined
+                : contextWindow - compactionReserveTokens,
+            ),
+          ),
         startTurn: Effect.fn("PiAdapter.startTurn")(
           function* (turnInput) {
             if (turnInput.runtimePolicy.interactionMode === "plan")

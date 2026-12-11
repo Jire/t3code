@@ -1240,6 +1240,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
       function* (input: ProviderAdapter.ProviderAdapterV2OpenSessionInput) {
         const scope = yield* Effect.scope;
         const cwd = input.runtimePolicy.cwd ?? host.paths.cwd;
+        const backgroundCompactionEnabled = input.backgroundCompaction ?? Effect.succeed(false);
         const connection = yield* runtime.connectToOpenCodeServer({
           binaryPath: options.settings.binaryPath,
           directory: cwd,
@@ -1381,7 +1382,8 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
         const compactionThreshold = Effect.fnUntraced(function* (nativeThreadId: string) {
           const model = modelBySession.get(nativeThreadId);
           const parsed = model === undefined ? null : OpenCodeRuntime.parseOpenCodeModelSlug(model);
-          if (model === undefined || parsed === null) return undefined;
+          if (model === undefined || parsed === null || !(yield* backgroundCompactionEnabled))
+            return undefined;
           yield* Effect.all(
             [
               OpenCodeRuntime.readOpenCodeCatalogModel(client, parsed, undefined, variantCache),
@@ -1543,7 +1545,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
         ) {
           // Running reports measure usage afresh; a step before a compaction is stale.
           const { tokenUsage: _reportedUsage, ...withoutUsage } = turn.providerTurn;
-          const reported = options.settings.backgroundCompaction ? withoutUsage : turn.providerTurn;
+          const reported = (yield* backgroundCompactionEnabled) ? withoutUsage : turn.providerTurn;
           const contextWindow = variantCache.get(turn.modelSelection.model.trim())?.contextWindow;
           const providerTurn: OrchestrationV2ProviderTurn = {
             ...reported,
@@ -1601,10 +1603,10 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
           turn: ActiveOpenCodeTurn,
         ) {
           if (
-            !options.settings.backgroundCompaction ||
             !turn.isRoot ||
             turn.finalized ||
-            turn.usage.lastStep === null
+            turn.usage.lastStep === null ||
+            !(yield* backgroundCompactionEnabled)
           )
             return;
           yield* emitProviderTurn(state, turn, "running", null, false, yield* DateTime.now);
@@ -4012,6 +4014,9 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
             const { providerThread } = prepareInput;
             const sourceId = providerThread.nativeThreadRef?.nativeId;
             const model = OpenCodeRuntime.parseOpenCodeModelSlug(prepareInput.modelSelection.model);
+            if (!(yield* backgroundCompactionEnabled)) {
+              return yield* backgroundCompactionError("Background compaction is off");
+            }
             if (sourceId == null) {
               return yield* backgroundCompactionError(
                 "OpenCode has no session for this thread, so it cannot compact a copy of it",
@@ -4309,14 +4314,10 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
               ...turnInput,
               message: { ...turnInput.message, text: "/compact" },
             }),
-          ...(options.settings.backgroundCompaction
-            ? {
-                prepareCompaction,
-                applyPreparedCompaction,
-                discardPreparedCompaction,
-                compactionThreshold,
-              }
-            : {}),
+          prepareCompaction,
+          applyPreparedCompaction,
+          discardPreparedCompaction,
+          compactionThreshold,
           resumeTurn: (input) => runtimeSession.startTurn(ProviderAdapter.resumeTurnInput(input)),
           startTurn: Effect.fn("OpencodeAdapter.startTurn")(
             function* (turnInput) {
@@ -4349,8 +4350,8 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                 );
               }
               yield* applyPermissionRules(state, turnInput.runtimePolicy);
-              if (options.settings.backgroundCompaction) {
-                modelBySession.set(sessionId, turnInput.modelSelection.model);
+              modelBySession.set(sessionId, turnInput.modelSelection.model);
+              if (yield* backgroundCompactionEnabled) {
                 // Cached here so the scheduler's compactionThreshold reads need no request.
                 yield* Effect.all(
                   [

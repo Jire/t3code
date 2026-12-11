@@ -28,22 +28,13 @@ export const PiSettings = makeProviderSettingsSchema(
         providerSettingsForm: { clearWhenEmpty: "omit" },
       }),
     ),
-    backgroundCompaction: Schema.Boolean.pipe(
-      Schema.withDecodingDefault(Effect.succeed(false)),
-      Schema.annotateKey({
-        title: "Compact in the background",
-        description:
-          "Beta: Pi compacts a copy of the session while the turn keeps working, then uses it the moment Pi would compact, keeping the work done since. Needs Pi's auto-compaction.",
-        providerSettingsForm: { control: "switch", clearWhenEmpty: "omit" },
-      }),
-    ),
     customModels: Schema.Array(CustomModelSetting).pipe(
       Schema.withDecodingDefault(Effect.succeed([])),
       Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
     ),
   },
   {
-    order: ["binaryPath", "backgroundCompaction", "launchArgs"],
+    order: ["binaryPath", "launchArgs"],
   },
 );
 export type PiSettings = typeof PiSettings.Type;

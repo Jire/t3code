@@ -240,10 +240,7 @@ const makeOpenCodeRuntimeHarness = Effect.fn("makeOpenCodeRuntimeHarness")(funct
   });
   const adapter = yield* makeOpenCodeAdapterV2({
     instanceId,
-    settings: {
-      ...OPEN_CODE_TEST_SETTINGS,
-      backgroundCompaction: turnSettings.backgroundCompaction ?? false,
-    },
+    settings: OPEN_CODE_TEST_SETTINGS,
     environment: {},
   }).pipe(
     Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, {
@@ -269,6 +266,7 @@ const makeOpenCodeRuntimeHarness = Effect.fn("makeOpenCodeRuntimeHarness")(funct
     providerSessionId: ProviderSessionId.make(`session-opencode-${suffix}`),
     modelSelection,
     runtimePolicy: policy,
+    backgroundCompaction: Effect.succeed(turnSettings.backgroundCompaction ?? false),
   });
   const providerThread = yield* runtime.ensureThread({
     threadId,

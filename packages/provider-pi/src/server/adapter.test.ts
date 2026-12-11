@@ -31,6 +31,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Queue from "effect/Queue";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Sink from "effect/Sink";
@@ -566,7 +567,6 @@ const makeAdapter = Effect.fnUntraced(function* (
   launchArgs = "",
   forkFake?: FakePi,
   continuationRequests?: PiAdapterV2Options["continuationRequests"],
-  backgroundCompaction = false,
 ) {
   const spawner =
     forkFake === undefined
@@ -582,13 +582,7 @@ const makeAdapter = Effect.fnUntraced(function* (
       displayName: undefined,
       enabled: true,
       environment: [],
-      config: {
-        enabled: true,
-        binaryPath: "pi",
-        launchArgs,
-        backgroundCompaction,
-        customModels: [],
-      },
+      config: { enabled: true, binaryPath: "pi", launchArgs, customModels: [] },
     }).pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       Effect.provideService(HostProcess.Environment, {}),
@@ -600,13 +594,7 @@ const makeAdapter = Effect.fnUntraced(function* (
   }
   return yield* makePiAdapterV2({
     instanceId: PI_INSTANCE_ID,
-    settings: {
-      enabled: true,
-      binaryPath: "pi",
-      launchArgs,
-      backgroundCompaction,
-      customModels: [],
-    },
+    settings: { enabled: true, binaryPath: "pi", launchArgs, customModels: [] },
     environment: {},
   }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
 });
@@ -619,20 +607,15 @@ const openRuntime = Effect.fnUntraced(function* (
   forkFake?: FakePi,
   continuationRequests?: PiAdapterV2Options["continuationRequests"],
   initialNativeThreadId?: string,
-  backgroundCompaction = false,
+  backgroundCompaction: Effect.Effect<boolean> = Effect.succeed(false),
 ) {
-  const adapter = yield* makeAdapter(
-    fake,
-    "",
-    forkFake,
-    continuationRequests,
-    backgroundCompaction,
-  );
+  const adapter = yield* makeAdapter(fake, "", forkFake, continuationRequests);
   const runtime = yield* adapter.openSession({
     threadId,
     providerSessionId,
     modelSelection: modelSelection(model),
     runtimePolicy,
+    backgroundCompaction,
     ...(initialNativeThreadId === undefined ? {} : { initialNativeThreadId }),
   });
   const emitted = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
@@ -5237,7 +5220,7 @@ describe("PiAdapterV2", () => {
           ),
         );
         const { runtime: plain } = yield* openRuntime(yield* makeFakePi);
-        assert.isUndefined(plain.prepareCompaction);
+        const enabled = yield* Ref.make(true);
         const { runtime, takeEvent } = yield* openRuntime(
           fake,
           "default",
@@ -5246,7 +5229,7 @@ describe("PiAdapterV2", () => {
           forkFake,
           undefined,
           undefined,
-          true,
+          Ref.get(enabled),
         );
         const model = { provider: "openai", id: "model-a", contextWindow: 200_000 };
         fake.queueState({ sessionFile, model });
@@ -5256,6 +5239,11 @@ describe("PiAdapterV2", () => {
           runtimePolicy,
         });
         fake.queueState({ sessionFile, model, thinkingLevel: "medium" });
+        const off = yield* plain.prepareCompaction!({
+          providerThread,
+          modelSelection: modelSelection("default"),
+        }).pipe(Effect.flip);
+        assert.deepInclude(off, { detail: "Background compaction is off" });
 
         const prepared = yield* runtime.prepareCompaction!({
           providerThread,
@@ -5333,7 +5321,8 @@ describe("PiAdapterV2", () => {
         );
         assert.equal(yield* runtime.compactionThreshold!(sessionFile), 200_000 - 16_384);
         assert.isUndefined(yield* runtime.compactionThreshold!(`${dir}/other.jsonl`));
-        assert.isUndefined(plain.compactionThreshold);
+        yield* Ref.set(enabled, false);
+        assert.isUndefined(yield* runtime.compactionThreshold!(sessionFile));
       }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 

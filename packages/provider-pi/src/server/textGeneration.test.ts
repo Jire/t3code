@@ -92,13 +92,7 @@ it.effect("runs Pi offline, since the process is stopped as soon as it answers",
       return pi.spawner.spawn(command);
     });
     const textGeneration = yield* makePiTextGeneration(
-      {
-        enabled: true,
-        binaryPath: "pi",
-        launchArgs: "",
-        backgroundCompaction: false,
-        customModels: [],
-      },
+      { enabled: true, binaryPath: "pi", launchArgs: "", customModels: [] },
       {},
     ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
 
@@ -131,13 +125,7 @@ const generateCommitMessage = (turnEvents: ReadonlyArray<Record<string, unknown>
   Effect.gen(function* () {
     const pi = yield* makeFakePi(reply, undefined, turnEvents);
     const textGeneration = yield* makePiTextGeneration(
-      {
-        enabled: true,
-        binaryPath: "pi",
-        launchArgs: "",
-        backgroundCompaction: false,
-        customModels: [],
-      },
+      { enabled: true, binaryPath: "pi", launchArgs: "", customModels: [] },
       {},
     ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, pi.spawner));
     return yield* textGeneration.generateCommitMessage({
@@ -186,13 +174,7 @@ it.effect.each([
         version,
       );
       const textGeneration = yield* makePiTextGeneration(
-        {
-          enabled: true,
-          binaryPath: "pi",
-          launchArgs: "",
-          backgroundCompaction: false,
-          customModels: [],
-        },
+        { enabled: true, binaryPath: "pi", launchArgs: "", customModels: [] },
         {},
         (_driver, detected) =>
           Effect.succeed(

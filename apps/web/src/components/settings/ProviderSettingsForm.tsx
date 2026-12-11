@@ -107,7 +107,6 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string | Msg> = new Map([
   ["CODEX_HOME path", msg("CODEX_HOME path")],
   ["Shadow home path", msg("Shadow home path")],
   ["Launch arguments", msg("Launch arguments")],
-  ["Compact in the background", msg("Compact in the background")],
   ["CLAUDE_CONFIG_DIR path", msg("CLAUDE_CONFIG_DIR path")],
   ["Auto-compact after", msg("Auto-compact after")],
   ["Compact idle threads", msg("Compact idle threads")],
@@ -139,24 +138,6 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string | Msg> = new Map([
   [
     "Additional CLI arguments passed to codex app-server on session start.",
     msg("Additional CLI arguments passed to codex app-server on session start."),
-  ],
-  [
-    "Beta: Codex prepares the compaction while the turn keeps working, then swaps it in without pausing. Needs Codex's remote compaction, which OpenAI sign-in and API keys have.",
-    msg(
-      "Beta: Codex prepares the compaction while the turn keeps working, then swaps it in without pausing. Needs Codex's remote compaction, which OpenAI sign-in and API keys have.",
-    ),
-  ],
-  [
-    "Beta: Claude compacts a copy of the session while the turn keeps working, then switches to it between turns, keeping the work done since.",
-    msg(
-      "Beta: Claude compacts a copy of the session while the turn keeps working, then switches to it between turns, keeping the work done since.",
-    ),
-  ],
-  [
-    "Beta: Pi compacts a copy of the session while the turn keeps working, then uses it the moment Pi would compact, keeping the work done since. Needs Pi's auto-compaction.",
-    msg(
-      "Beta: Pi compacts a copy of the session while the turn keeps working, then uses it the moment Pi would compact, keeping the work done since. Needs Pi's auto-compaction.",
-    ),
   ],
   [
     "Path to the Claude binary used by this instance.",
@@ -233,12 +214,6 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string | Msg> = new Map([
     msg("Leave blank to let T3 Code spawn the server when needed."),
   ],
   ["Stored separately on the host.", msg("Stored separately on the host.")],
-  [
-    "Beta: OpenCode compacts a copy of the session while the turn keeps working, then switches to it between turns, adding the work done since as text. Needs OpenCode 1.x with auto-compaction on.",
-    msg(
-      "Beta: OpenCode compacts a copy of the session while the turn keeps working, then switches to it between turns, adding the work done since as text. Needs OpenCode 1.x with auto-compaction on.",
-    ),
-  ],
   ["Path to the Pi coding agent binary.", msg("Path to the Pi coding agent binary.")],
   [
     "Additional CLI arguments passed to pi --mode rpc on session start.",

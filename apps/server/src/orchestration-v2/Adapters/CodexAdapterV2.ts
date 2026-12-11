@@ -2399,7 +2399,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           settings: resolvedRuntime?.config ?? adapterOptions.settings,
           environment: resolvedRuntime?.environment ?? adapterOptions.environment,
         });
-        const { backgroundCompaction } = resolvedRuntime?.config ?? adapterOptions.settings;
+        const backgroundCompactionEnabled = input.backgroundCompaction ?? Effect.succeed(false);
         const codexZone = codexTimeZone(resolvedRuntime?.environment ?? adapterOptions.environment);
         const additionalContextByThread = yield* Ref.make(
           new Map<string, NonNullable<CodexTurnStartParams["additionalContext"]>>(),
@@ -8682,7 +8682,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               yield* resumeNativeThread(threadId, stdioMcpServers, {
                 excludeTurns: true,
                 ...codexThreadRuntimeParams({
-                  backgroundCompaction,
+                  backgroundCompaction: yield* backgroundCompactionEnabled,
                   threadId: turnInput.threadId,
                   mcpSession,
                   stdioMcpServers,
@@ -9088,8 +9088,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               Effect.all([
                 readMcpSession(providerThread.appThreadId),
                 readStdioMcpServers(undefined),
+                backgroundCompactionEnabled,
               ]).pipe(
-                Effect.flatMap(([mcpSession, stdioMcpServers]) =>
+                Effect.flatMap(([mcpSession, stdioMcpServers, backgroundCompaction]) =>
                   resumeNativeThread(threadId, stdioMcpServers, {
                     excludeTurns: true,
                     ...codexThreadRuntimeParams({
@@ -9271,9 +9272,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   mcpSessions.read(threadInput.threadId),
                   readStdioMcpServers(threadInput.runtimePolicy.cwd),
                   adapterOptions.models ?? Effect.succeed([]),
+                  backgroundCompactionEnabled,
                 ]),
               ),
-              Effect.flatMap(([mcpSession, stdioMcpServers, models]) =>
+              Effect.flatMap(([mcpSession, stdioMcpServers, models, backgroundCompaction]) =>
                 client
                   .request("thread/start", {
                     ...codexThreadRuntimeParams({
@@ -9329,7 +9331,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               const resume = resumeNativeThread(nativeThreadId, stdioMcpServers, {
                 excludeTurns: true,
                 ...codexThreadRuntimeParams({
-                  backgroundCompaction,
+                  backgroundCompaction: yield* backgroundCompactionEnabled,
                   threadId: appThreadId,
                   mcpSession: yield* readMcpSession(appThreadId),
                   stdioMcpServers,
@@ -10559,7 +10561,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 yield* resumeNativeThread(threadId, stdioMcpServers, {
                   excludeTurns: true,
                   ...codexThreadRuntimeParams({
-                    backgroundCompaction,
+                    backgroundCompaction: yield* backgroundCompactionEnabled,
                     threadId: threadInput.providerThread.appThreadId,
                     mcpSession: yield* readMcpSession(threadInput.providerThread.appThreadId),
                     stdioMcpServers,
@@ -10613,7 +10615,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 excludeTurns: true,
                 ...(boundary.lastTurnId === undefined ? {} : { lastTurnId: boundary.lastTurnId }),
                 ...codexThreadRuntimeParams({
-                  backgroundCompaction,
+                  backgroundCompaction: yield* backgroundCompactionEnabled,
                   threadId: threadInput.targetThreadId,
                   mcpSession: yield* mcpSessions.read(threadInput.targetThreadId),
                   stdioMcpServers,

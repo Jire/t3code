@@ -18,6 +18,7 @@ import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 
 import { forkParked } from "../serverActivation.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import {
   invalidatesBackgroundCompaction,
   shouldPrepareBackgroundCompaction,
@@ -120,6 +121,11 @@ export const make = Effect.gen(function* () {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
   const compactions = yield* BackgroundCompactions;
+  const settings = yield* ServerSettings.ServerSettingsService;
+  const enabled = settings.getSettings.pipe(
+    Effect.map((current) => current.backgroundCompactionEnabled),
+    Effect.orElseSucceed(() => false),
+  );
 
   const discard = Effect.fn("BackgroundCompactionService.discard")(function* (
     compaction: PreparedBackgroundCompaction,
@@ -266,20 +272,23 @@ export const make = Effect.gen(function* () {
       }
       return yield* session.value.compactionThreshold?.(target.nativeThreadId) ?? Effect.undefined;
     });
-    const onEvent = Effect.fnUntraced(function* (event: OrchestrationV2DomainEvent) {
-      const dropped = yield* compactions.dropWhere((source) =>
-        invalidatesBackgroundCompaction(source, event),
-      );
-      for (const entry of dropped) {
-        const providerThreadId = sourceOf(entry).providerThreadId;
+    const drop = Effect.fnUntraced(function* (
+      predicate: (source: BackgroundCompactionSource) => boolean,
+      reason: string,
+    ) {
+      for (const entry of yield* compactions.dropWhere(predicate)) {
+        const { appThreadId, providerThreadId } = sourceOf(entry);
         yield* FiberMap.remove(preparing, providerThreadId);
         if (entry.state === "ready") yield* discard(entry);
         yield* Effect.logInfo("background compaction dropped", {
-          threadId: event.threadId,
+          threadId: appThreadId,
           providerThreadId,
-          eventType: event.type,
+          reason,
         });
       }
+    });
+    const onEvent = Effect.fnUntraced(function* (event: OrchestrationV2DomainEvent) {
+      yield* drop((source) => invalidatesBackgroundCompaction(source, event), event.type);
       if (
         event.type === "provider-session.attached" ||
         event.type === "provider-session.updated" ||
@@ -300,7 +309,8 @@ export const make = Effect.gen(function* () {
         event.payload.tokenUsage === undefined ||
         unsupported.has(event.payload.providerThreadId) ||
         failed.get(event.payload.providerThreadId) === event.payload.runAttemptId ||
-        (yield* compactions.has(event.payload.providerThreadId))
+        (yield* compactions.has(event.payload.providerThreadId)) ||
+        !(yield* enabled)
       )
         return;
       const usage = event.payload.tokenUsage;
@@ -332,6 +342,14 @@ export const make = Effect.gen(function* () {
       );
     });
     yield* forkParked(Stream.runForEach(orchestrator.streamDomainEvents, onEvent));
+    yield* forkParked(
+      settings.streamChanges.pipe(
+        Stream.map((current) => current.backgroundCompactionEnabled),
+        Stream.changes,
+        Stream.filter((on) => !on),
+        Stream.runForEach(() => drop(() => true, "turned off")),
+      ),
+    );
   });
 
   return { start };

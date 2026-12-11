@@ -6853,6 +6853,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
     openSession: Effect.fn("ClaudeAdapterV2.openSession")(
       function* (input: ProviderAdapter.ProviderAdapterV2OpenSessionInput) {
         const promptSuggestionsEnabled = input.promptSuggestions ?? Effect.succeed(false);
+        const backgroundCompactionEnabled = input.backgroundCompaction ?? Effect.succeed(false);
         const sessionScope = yield* Effect.scope;
         const now = yield* DateTime.now;
         const session = providerSession({
@@ -7680,9 +7681,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             context.compactionTokens = undefined;
           }
           if (
-            adapterOptions.settings.backgroundCompaction &&
             !("autoCompactThreshold" in tokenUsage) &&
-            !autoCompactThresholdReads.has(context)
+            !autoCompactThresholdReads.has(context) &&
+            (yield* backgroundCompactionEnabled)
           ) {
             autoCompactThresholdReads.add(context);
             const live = yield* Ref.get(queryContext);
@@ -16980,15 +16981,15 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               ...turnInput,
               message: { ...turnInput.message, text: "/compact" },
             }),
-          ...(adapterOptions.settings.backgroundCompaction
-            ? {
-                prepareCompaction,
-                applyPreparedCompaction,
-                discardPreparedCompaction,
-                compactionThreshold: (nativeThreadId: string) =>
-                  Effect.sync(() => autoCompactThresholds.get(nativeThreadId)),
-              }
-            : {}),
+          prepareCompaction,
+          applyPreparedCompaction,
+          discardPreparedCompaction,
+          compactionThreshold: (nativeThreadId: string) =>
+            backgroundCompactionEnabled.pipe(
+              Effect.map((enabled) =>
+                enabled ? autoCompactThresholds.get(nativeThreadId) : undefined,
+              ),
+            ),
           steerTurn,
           mcpApps: {
             listTools: Effect.fn("ClaudeAdapterV2.listMcpTools")(function* ({

@@ -100,7 +100,6 @@ const makeCodexConfig = (overrides: Partial<CodexSettings>): CodexSettings => ({
   binaryPath: "codex",
   homePath: "",
   shadowHomePath: "",
-  backgroundCompaction: false,
   launchArgs: "",
   customModels: [],
   ...overrides,
@@ -114,7 +113,6 @@ const makeClaudeConfig = (overrides: Partial<ClaudeSettings>): ClaudeSettings =>
   launchArgs: "",
   autoCompactWindow: "",
   idleCompaction: "default",
-  backgroundCompaction: false,
   ...overrides,
 });
 

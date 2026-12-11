@@ -4012,9 +4012,9 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
             const { providerThread } = prepareInput;
             const sourceId = providerThread.nativeThreadRef?.nativeId;
             const model = OpenCodeRuntime.parseOpenCodeModelSlug(prepareInput.modelSelection.model);
-            if (sourceId == null || providerThread.nativeConversationHeadRef !== null) {
+            if (sourceId == null) {
               return yield* backgroundCompactionError(
-                "OpenCode is not at the latest point of this session, so it cannot compact a copy of it",
+                "OpenCode has no session for this thread, so it cannot compact a copy of it",
               );
             }
             if (model === null) {
@@ -4096,7 +4096,6 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
               sourceRef == null ||
               sourceId == null ||
               sourceId !== prepared.sourceNativeThreadId ||
-              providerThread.nativeConversationHeadRef !== null ||
               model === null ||
               state?.activeTurn != null ||
               state?.wake != null ||

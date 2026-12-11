@@ -449,6 +449,7 @@ export const layer: Layer.Layer<
     const worktreeRestore = yield* ThreadWorktreeRestore;
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
     const backgroundCompactions = yield* BackgroundCompactionService.BackgroundCompactions;
+    const serverSettings = yield* ServerSettings.ServerSettingsService;
 
     // Build draining callbacks outside startup scope so they cannot retain full thread history.
     const makeRunControls = (input: {
@@ -735,6 +736,20 @@ export const layer: Layer.Layer<
         providerThreadId: providerThread.id,
       };
       const discard = input.discard?.(compaction.prepared) ?? Effect.void;
+      const enabled = yield* serverSettings.getSettings.pipe(
+        Effect.map((settings) => settings.backgroundCompactionEnabled),
+        Effect.orElseSucceed(() => false),
+      );
+      if (!enabled) {
+        if (yield* backgroundCompactions.take(compaction)) {
+          yield* discard;
+          yield* Effect.logInfo(
+            "background compaction turned off, compacting as before",
+            logContext,
+          );
+        }
+        return "unused" as const;
+      }
       const matches = backgroundCompactionMatches(compaction, { providerThread, run });
       const reason = matches
         ? backgroundCompactionApplyReason({

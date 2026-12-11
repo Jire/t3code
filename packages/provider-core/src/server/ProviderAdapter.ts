@@ -886,7 +886,7 @@ export interface ProviderAdapterV2SessionRuntime {
   /**
    * Copies the native session at its latest completed point and runs the provider's own
    * compaction on the copy, without touching the live session or its turn. Absent when the
-   * instance has it off, or the provider compacts in the background by itself.
+   * provider cannot, or compacts in the background by itself. Callers check the Labs flag.
    */
   readonly prepareCompaction?: (input: {
     readonly providerThread: OrchestrationV2ProviderThread;

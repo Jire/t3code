@@ -132,9 +132,6 @@ const DEFAULT_CLAUDE_SETTINGS = Schema.decodeSync(ClaudeSettings)({});
 const AUTO_COMPACT_CLAUDE_SETTINGS = Schema.decodeSync(ClaudeSettings)({
   autoCompactWindow: "300000",
 });
-const BACKGROUND_COMPACTION_CLAUDE_SETTINGS = Schema.decodeSync(ClaudeSettings)({
-  backgroundCompaction: true,
-});
 const ALIAS_CUSTOM_MODEL_CLAUDE_SETTINGS = Schema.decodeSync(ClaudeSettings)({
   customModels: ["haiku", "sonnet"],
 });
@@ -3064,7 +3061,7 @@ describe("ClaudeAdapterV2 background compaction", () => {
         const frame = (value: unknown) => value as SDKMessage;
         const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
           instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
-          settings: BACKGROUND_COMPACTION_CLAUDE_SETTINGS,
+          settings: DEFAULT_CLAUDE_SETTINGS,
           environment: { CLAUDE_CONFIG_DIR: configDir },
           attachmentsDir,
           fileSystem,
@@ -3152,6 +3149,7 @@ describe("ClaudeAdapterV2 background compaction", () => {
           providerSessionId: ProviderSessionId.make("provider-session-claude-bg-compaction"),
           modelSelection: CLAUDE_TEST_MODEL_SELECTION,
           runtimePolicy: CLAUDE_TEST_RUNTIME_POLICY,
+          backgroundCompaction: Effect.succeed(true),
         });
         const providerThread = yield* runtime.ensureThread({
           threadId,

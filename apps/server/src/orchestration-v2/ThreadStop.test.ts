@@ -621,6 +621,19 @@ it.effect.each(["run.interrupt", "thread.stop"] as const)(
 
       const now = yield* DateTime.now;
       const firstRun = (yield* orchestrator.getThreadProjection(parentThreadId)).runs[0]!;
+      // A task in a linked environment whose launch has no answer yet, from the run before
+      // the one Stop reaches. Its follower asks an open launch again.
+      yield* orchestrator.dispatch({
+        type: "delegated_task.remote.request",
+        commandId: CommandId.make("delegate:launching there"),
+        parentThreadId,
+        parentRunId: firstRun.id,
+        parentNodeId: firstRun.rootNodeId!,
+        task: "launching there",
+        driver: ProviderDriverKind.make("remote"),
+        modelSelection,
+        remoteLaunch: { environmentId: EnvironmentId.make("environment-box"), label: "Box" },
+      });
       yield* projections.apply({
         id: EventId.make("event:stop-parent:first-run-completed"),
         type: "run.updated",
@@ -650,7 +663,25 @@ it.effect.each(["run.interrupt", "thread.stop"] as const)(
         watched: [],
       });
       const parent = yield* orchestrator.getThreadProjection(parentThreadId);
-      assert.equal(parent.subagents[0]?.completionDelivery?.state, "disposed");
+      assert.equal(
+        parent.subagents.find((task) => task.childThreadId === childThreadId)?.completionDelivery
+          ?.state,
+        "disposed",
+      );
+      // The launching task ended with Stop's own commit, before the stop effect below runs:
+      // left open until then, its launch could be sent again and start the task there.
+      const launching = parent.subagents.find((task) => task.remoteLaunch !== undefined);
+      assert.deepInclude(launching, {
+        status: "interrupted",
+        result: "Stopped with its parent.",
+        completionDelivery: { state: "disposed", observedByRunId: null },
+      });
+      assert.deepInclude(
+        parent.turnItems.find(
+          (item) => item.type === "subagent" && item.subagentId === launching?.id,
+        ),
+        { status: "interrupted", result: "Stopped with its parent." },
+      );
       const effects = yield* sql<{ readonly effect_type: string }>`
       SELECT effect_type FROM orchestration_v2_effect_outbox WHERE command_id = ${stopCommandId}
     `;

@@ -166,7 +166,7 @@ export function SidebarSectionHeader(props: {
             className={cn(
               "font-normal tabular-nums",
               props.action &&
-                "flex min-w-4 justify-end group-hover/section-header:invisible group-has-[[data-sidebar-action-for]:focus]/section-header:invisible pointer-coarse:invisible",
+                "flex min-w-4 justify-end any-pointer-coarse:pe-6 not-any-pointer-coarse:group-any-hover/section-header:opacity-0 not-any-pointer-coarse:group-has-[[data-sidebar-action-for]:focus]/section-header:opacity-0",
             )}
           >
             {props.count}
@@ -176,7 +176,7 @@ export function SidebarSectionHeader(props: {
         {props.label}
       </CollapsibleSectionHeader>
       {props.action ? (
-        <span className="absolute inset-y-0 right-6 flex items-center opacity-0 focus-within:opacity-100 group-hover/section-header:opacity-100 pointer-coarse:opacity-100">
+        <span className="absolute inset-y-0 right-6 flex items-center opacity-0 focus-within:opacity-100 group-any-hover/section-header:opacity-100 any-pointer-coarse:opacity-100">
           <SharedTooltipTrigger
             render={
               <Button

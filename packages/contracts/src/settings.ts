@@ -97,6 +97,10 @@ export const SidebarThreadSortOrder = Schema.Literals(["updated_at", "created_at
 export type SidebarThreadSortOrder = typeof SidebarThreadSortOrder.Type;
 const DEFAULT_SIDEBAR_THREAD_SORT_ORDER: SidebarThreadSortOrder = "updated_at";
 
+export const SidebarWorkingShelfPosition = Schema.Literals(["bottom", "top"]);
+export type SidebarWorkingShelfPosition = typeof SidebarWorkingShelfPosition.Type;
+const DEFAULT_SIDEBAR_WORKING_SHELF_POSITION: SidebarWorkingShelfPosition = "bottom";
+
 export const SidebarProjectGroupingMode = Schema.Literals([
   "repository",
   "repository_path",
@@ -611,6 +615,9 @@ export const ClientSettingsSchema = Schema.Struct({
   // When `sidebarRowLayout` last changed here or by an agent; only newer agent sets apply.
   sidebarRowLayoutSetAt: Schema.String.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   sidebarWorkingShelfEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  sidebarWorkingShelfPosition: SidebarWorkingShelfPosition.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_SIDEBAR_WORKING_SHELF_POSITION)),
+  ),
   sidebarThreadGroupTint: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   sidebarProjectGroupingMode: SidebarProjectGroupingMode.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_SIDEBAR_PROJECT_GROUPING_MODE)),

@@ -23924,5 +23924,15 @@
   "c92bbabf1eecd3d7": "Solicitudes de acceso a T3 Connect",
   "af82430ae1f4707a": "Recibe una notificación cuando una máquina solicite unirse. Si descartas la notificación o rechazas la solicitud, se silenciarán las notificaciones durante 24 horas.",
   "01a419e11bbdf6df": "Añadir máquina",
-  "db97f5806fa2df30": "Nombre declarado"
+  "db97f5806fa2df30": "Nombre declarado",
+  "3ae473ab5145539d": "Mover la sección En curso abajo",
+  "302047b56e3c0aa0": "Mover la sección En curso arriba",
+  "9d72616168a15185": "Mover abajo",
+  "c91ec63c9409a518": "Mover arriba",
+  "d7b3eb809150194e": "Posición de la sección En curso",
+  "ad16019471fbb91c": "Restablecer la posición de la sección En curso al valor predeterminado",
+  "0ba90870867a60f2": "Arriba",
+  "17cf4ee64835fba6": "Abajo",
+  "c33bc9903077855a": "Coloca la sección En curso debajo de los hilos fijados o al final de la barra lateral.",
+  "94ec763c4cbf4a03": "en curso ejecutando sección arriba abajo fijados barra lateral posición orden"
 }

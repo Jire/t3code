@@ -15857,5 +15857,9 @@
   "35191466396e93e0": ["+", ["percent"], "% teraz"],
   "eb1790e015a8b351": ["+", ["percent"], "% resetuje się za chwilę"],
   "8e371011c030c973": ["+", ["percent"], "% za ", ["duration"]],
-  "69b9a667f6add019": ["Odwołanie w ", ["source"]]
+  "69b9a667f6add019": ["Odwołanie w ", ["source"]],
+  "8c3c0beed8aceb25": "Pokaż sekcję roboczą na górze",
+  "55b5bf2777df5b2b": "Umieść pod przypiętymi wątkami zamiast na dole.",
+  "3ae473ab5145539d": "Przenieś sekcję roboczą na dół",
+  "302047b56e3c0aa0": "Przenieś sekcję roboczą na górę"
 }

@@ -14498,5 +14498,9 @@
   "35191466396e93e0": ["+", ["percent"], "% now"],
   "eb1790e015a8b351": ["+", ["percent"], "% Resets momentarily"],
   "8e371011c030c973": ["+", ["percent"], "% in ", ["duration"]],
-  "69b9a667f6add019": ["Reference in ", ["source"]]
+  "69b9a667f6add019": ["Reference in ", ["source"]],
+  "8c3c0beed8aceb25": "Show Working section at top",
+  "55b5bf2777df5b2b": "Place below pinned threads instead of at the bottom.",
+  "3ae473ab5145539d": "Move Working section to bottom",
+  "302047b56e3c0aa0": "Move Working section to top"
 }

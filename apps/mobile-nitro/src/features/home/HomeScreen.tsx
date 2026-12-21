@@ -240,7 +240,9 @@ type Rows = {
     readonly kind: ShelfKind;
     readonly count: number;
     readonly expanded: boolean;
+    readonly position?: "bottom" | "top";
     readonly onToggle: () => void;
+    readonly onTogglePosition?: () => void;
     readonly sidebarPane: boolean;
   };
   showMore: {
@@ -285,7 +287,9 @@ const chatRenderers: ListRenderers<Rows> = {
       kind={item.data.kind}
       count={item.data.count}
       expanded={item.data.expanded}
+      position={item.data.position}
       onToggle={item.data.onToggle}
+      onTogglePosition={item.data.onTogglePosition}
       sidebarPane={item.data.sidebarPane}
     />
   ),
@@ -416,6 +420,7 @@ const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]
   shelf: (left, right) =>
     left.data.count === right.data.count &&
     left.data.expanded === right.data.expanded &&
+    left.data.position === right.data.position &&
     left.data.sidebarPane === right.data.sidebarPane,
   showMore: (left, right) =>
     left.data.hiddenCount === right.data.hiddenCount &&
@@ -801,6 +806,7 @@ function ChatsContent() {
   const now = useThreadListNow(threads, focused);
   const layoutTime = threadListLayoutTime({ threads, now, searchQuery: query });
   const workingShelfEnabled = preferences.workingShelfEnabled;
+  const workingShelfPosition = preferences.workingShelfPosition;
   const boringSidebarEnabled = preferences.boringSidebarEnabled;
   const activeReorderDisabled = workingShelfEnabled || boringSidebarEnabled;
   const [showAllFolderKeys, setShowAllFolderKeys] = useState<ReadonlySet<string>>(() => new Set());
@@ -934,6 +940,7 @@ function ChatsContent() {
         now: layoutTime,
         workingShelfEnabled,
         workingShelfExpanded,
+        workingShelfPosition,
         projectFolders,
         inboxReturnAt: inbox.returnedAt,
         isWorking: inbox.isWorking,
@@ -958,6 +965,7 @@ function ChatsContent() {
       layoutTime,
       workingShelfEnabled,
       workingShelfExpanded,
+      workingShelfPosition,
       projectFolders,
       inbox,
       snoozedShelfExpanded,
@@ -994,7 +1002,9 @@ function ChatsContent() {
         projectFolders: layout.projectFolders,
         workingCount: layout.workingCount,
         workingShelfExpanded,
+        workingShelfPosition,
         workingShelfHeaderIndex: layout.workingShelfHeaderIndex,
+        workingShelfEndIndex: layout.workingShelfEndIndex,
         snoozedCount: layout.snoozedCount,
         snoozedShelfExpanded,
         snoozedShelfHeaderIndex: layout.snoozedShelfHeaderIndex,
@@ -1011,6 +1021,7 @@ function ChatsContent() {
       layout,
       pendingTasks,
       workingShelfExpanded,
+      workingShelfPosition,
       snoozedShelfExpanded,
       settledShelfExpanded,
       snoozeLabelNow,
@@ -1259,6 +1270,10 @@ function ChatsContent() {
       ),
     });
   }, []);
+  const toggleWorkingShelfPosition = useCallback(() => {
+    const current = readPreferences().workingShelfPosition;
+    void savePreferences({ workingShelfPosition: current === "top" ? "bottom" : "top" });
+  }, []);
   const toggleProjectFolderShowAll = useCallback((folderKey: string) => {
     setShowAllFolderKeys((current) => {
       const next = new Set(current);
@@ -1329,7 +1344,9 @@ function ChatsContent() {
   // avoiding re-renders at cold launch and on every navigation-bar collapse frame while scrolling.
   const mightFitShelves =
     items.length * SHELF_MIN_HEIGHT < height &&
-    (layout.workingCount > 0 || layout.snoozedCount > 0 || layout.settledCount > 0);
+    ((layout.workingCount > 0 && workingShelfPosition !== "top") ||
+      layout.snoozedCount > 0 ||
+      layout.settledCount > 0);
   const topInset = useSafeArea(
     ...(Platform.OS === "ios" && mightFitShelves ? ["top" as const] : []),
   ).top;
@@ -1500,6 +1517,9 @@ function ChatsContent() {
             kind,
             count: entry.count,
             expanded: entry.expanded,
+            ...(entry.type === "list-working-shelf"
+              ? { position: entry.position, onTogglePosition: toggleWorkingShelfPosition }
+              : {}),
             onToggle: () => toggleShelf(kind),
             sidebarPane: inSidebar,
           },
@@ -1526,7 +1546,9 @@ function ChatsContent() {
     }
     const next: ListItem<Rows>[] = [...chips, ...listRows];
     if (gap > 0) {
-      const firstShelf = next.findIndex((row) => row.type === "shelf");
+      const firstShelf = next.findIndex(
+        (row) => row.type === "shelf" && row.data.position !== "top",
+      );
       if (firstShelf >= 0) {
         next.splice(firstShelf, 0, { type: "shelfGap", key: "shelf-gap", height: gap, data: null });
       }
@@ -1575,6 +1597,7 @@ function ChatsContent() {
     toggleProjectFolderShowAll,
     startNewThreadInProject,
     toggleShelf,
+    toggleWorkingShelfPosition,
     emptyTitle,
     emptyDetail,
     settledShelfExpanded,

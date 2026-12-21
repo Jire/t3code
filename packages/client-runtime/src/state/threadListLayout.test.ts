@@ -130,6 +130,42 @@ describe("buildThreadListItems", () => {
         settledOpen!.id,
       ],
     );
+
+    const topLayout = buildThreadListItems({
+      threads,
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+      workingShelfEnabled: true,
+      workingShelfPosition: "top",
+      isWorking: (thread) => thread.id === working!.id,
+      workingShelfExpanded: true,
+      settledShelfExpanded: false,
+      selectedThreadKey: `${settledOpen!.environmentId}:${settledOpen!.id}`,
+    });
+    expect(topLayout).toMatchObject({
+      workingCount: 1,
+      workingShelfHeaderIndex: 1,
+      workingShelfEndIndex: 2,
+      settledShelfHeaderIndex: 3,
+    });
+    const topRows = buildThreadListRowItems({
+      ...topLayout,
+      pendingTasks: [],
+      workingShelfExpanded: true,
+      workingShelfPosition: "top",
+      settledShelfExpanded: false,
+    });
+    expect(
+      topRows.map((row) => (row.type === "list-thread" ? row.item.thread.id : row.type)),
+    ).toEqual([
+      pinned!.id,
+      "list-working-shelf",
+      working!.id,
+      active!.id,
+      "list-settled-shelf",
+      settledOpen!.id,
+    ]);
   });
 
   it("lays out collapsible group headings and shares snooze wake labels", () => {

@@ -14741,5 +14741,9 @@
   "35191466396e93e0": ["+", ["percent"], " % ahora"],
   "eb1790e015a8b351": ["+", ["percent"], " % Se restablece en un momento"],
   "8e371011c030c973": ["+", ["percent"], " % en ", ["duration"]],
-  "69b9a667f6add019": ["Referencia en ", ["source"]]
+  "69b9a667f6add019": ["Referencia en ", ["source"]],
+  "8c3c0beed8aceb25": "Mostrar la sección En curso arriba",
+  "55b5bf2777df5b2b": "Colocar debajo de los hilos fijados en lugar de abajo.",
+  "3ae473ab5145539d": "Mover la sección En curso abajo",
+  "302047b56e3c0aa0": "Mover la sección En curso arriba"
 }
